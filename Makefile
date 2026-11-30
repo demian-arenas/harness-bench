@@ -14,7 +14,7 @@ boundaries:
 	uv run python tools/check_boundaries.py
 
 hygiene:
-	uv run python tools/scan_hygiene.py
+	uv run python tools/scan_hygiene.py --git-history
 
 drift:
 	uv run python tools/check_readme_drift.py

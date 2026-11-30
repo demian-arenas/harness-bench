@@ -39,6 +39,9 @@ def _imported_internal_layers(tree: ast.AST, current_layer: str) -> list[tuple[i
                     found.append((node.lineno, parts[1]))
             elif node.level >= 2 and node.module:
                 found.append((node.lineno, node.module.split(".")[0]))
+            elif node.level >= 2 and node.module is None:
+                for alias in node.names:
+                    found.append((node.lineno, alias.name.split(".")[0]))
             elif node.level == 1 and node.module is None:
                 continue
     return [(line, layer) for line, layer in found if layer != current_layer]

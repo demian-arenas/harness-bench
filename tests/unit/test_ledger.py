@@ -231,3 +231,49 @@ def test_multiprocess_concurrent_reservations_respect_limit(tmp_path: Path) -> N
     assert snap.reserved_count == 6
     assert snap.committed_micro == 6_000_000
     assert snap.committed_micro <= snap.admissible_limit_micro
+
+
+def test_carry_spend_fences_orphaned_reserved_without_mutating_source(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=1_000_000, request_limit=20)
+    src = BudgetLedger(tmp_path / "src.sqlite", policy)
+    src.reserve(request_id="orphaned-1", cell_id="c1", wire_sha256="w1")
+    src_before = src.snapshot()
+    assert src_before.reserved_count == 1
+    assert src_before.committed_micro == 3_585_000
+
+    dst = BudgetLedger(tmp_path / "dst.sqlite", policy)
+    copied = dst.carry_spend_from(src)
+    assert copied == 1
+
+    dst_snap = dst.snapshot()
+    assert dst_snap.fenced_count == 1
+    assert dst_snap.committed_micro == 3_585_000
+    carried_row = dst.get_request("orphaned-1")
+    assert carried_row is not None
+    assert carried_row.state == "fenced"
+    assert carried_row.fence_reason == "crash_recovery_on_carry"
+
+    # Archived source database must stay untouched.
+    src_row = src.get_request("orphaned-1")
+    assert src_row is not None
+    assert src_row.state == "reserved"
+
+
+def test_carry_spend_rejects_conflicting_reconciliation_verdict(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=1_000_000, request_limit=20)
+    src = BudgetLedger(tmp_path / "src.sqlite", policy)
+    src.reserve(request_id="r1", cell_id="c1", wire_sha256="w1")
+    src.settle(request_id="r1", raw_usage={"input_tokens": 1000, "output_tokens": 100})
+    src.reconcile_all()
+
+    dst = BudgetLedger(tmp_path / "dst.sqlite", policy)
+    dst.carry_spend_from(src)
+
+    # Tamper reconciliation verdict in destination, then re-carry -> must fail closed.
+    con = sqlite3.connect(str(dst.db_path))
+    con.execute("UPDATE reconciliations SET verdict = 'mismatch' WHERE request_id = 'r1'")
+    con.commit()
+    con.close()
+
+    with pytest.raises(LedgerConflictError):
+        dst.carry_spend_from(src)

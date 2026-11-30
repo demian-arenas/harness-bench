@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from pathlib import Path
 
 import pytest
 
 from harness_bench.dispatch import (
+    AttemptStore,
     CellRunOutcome,
     ScheduleMismatchError,
     carry_campaign,
@@ -15,7 +18,7 @@ from harness_bench.dispatch import (
 )
 from harness_bench.domain import BudgetPolicy, CellSpec
 from harness_bench.fixtures import DeterministicFixtureRunner
-from harness_bench.ledger import BudgetLedger
+from harness_bench.ledger import BudgetExhaustedError, BudgetLedger
 from harness_bench.schedule import build_sealed_schedule
 
 
@@ -187,3 +190,114 @@ def test_carry_rejects_mismatched_schedule(tmp_path: Path) -> None:
 
     with pytest.raises(ScheduleMismatchError):
         carry_campaign(source_root=r1, dest_root=tmp_path / "r2", dest_schedule=s2, policy=policy)
+
+
+def test_carry_rejects_identical_seal_sha256(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=50_000_000, budget_guard_micro=5_000_000, request_limit=100)
+    s1 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["stock"], repetitions=1, seed=1, code_version="v1"
+    )
+    r1 = tmp_path / "r1"
+    run_campaign(r1, schedule=s1, policy=policy, runner=DeterministicFixtureRunner())
+
+    with pytest.raises(ScheduleMismatchError, match="identical seal_sha256"):
+        carry_campaign(source_root=r1, dest_root=tmp_path / "r2", dest_schedule=s1, policy=policy)
+
+
+def test_collect_is_strictly_readonly_and_validates_schedules(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=50_000_000, budget_guard_micro=5_000_000, request_limit=100)
+    s1 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["stock"], repetitions=1, seed=11, code_version="v1"
+    )
+    r1 = tmp_path / "attempt1"
+    run_campaign(r1, schedule=s1, policy=policy, runner=DeterministicFixtureRunner())
+
+    con = sqlite3.connect(str(r1 / "budget.sqlite"))
+    before_checked = con.execute(
+        "SELECT request_id, checked_at FROM reconciliations ORDER BY request_id"
+    ).fetchall()
+    con.close()
+
+    time.sleep(0.02)
+    records = collect_failure_inclusive_records(study_id="ro-check", roots=[r1], policy=policy)
+    assert len(records) == 2
+
+    con = sqlite3.connect(str(r1 / "budget.sqlite"))
+    after_checked = con.execute(
+        "SELECT request_id, checked_at FROM reconciliations ORDER BY request_id"
+    ).fetchall()
+    con.close()
+    assert after_checked == before_checked
+
+    # Mismatched schedule_sha256 across roots must fail closed.
+    s_other = build_sealed_schedule(
+        tasks=["t1", "t3"], harnesses=["stock"], repetitions=1, seed=11, code_version="v2"
+    )
+    r_other = tmp_path / "other"
+    run_campaign(r_other, schedule=s_other, policy=policy, runner=DeterministicFixtureRunner())
+    with pytest.raises(ScheduleMismatchError):
+        collect_failure_inclusive_records(
+            study_id="mismatch-check", roots=[r1, r_other], policy=policy
+        )
+
+
+def test_worker_pool_handles_runner_exception_and_records_budget_duration(tmp_path: Path) -> None:
+    class _ExplodingRunner:
+        def run_cell(
+            self,
+            *,
+            cell: CellSpec,
+            attempt: int,
+            cell_id: str,
+            ledger: BudgetLedger,
+        ) -> CellRunOutcome:
+            raise RuntimeError("boom")
+
+    policy = BudgetPolicy(limit_micro=50_000_000, budget_guard_micro=5_000_000, request_limit=100)
+    sched = build_sealed_schedule(
+        tasks=[f"t{i}" for i in range(6)],
+        harnesses=["h1"],
+        repetitions=1,
+        seed=5,
+        code_version="v1",
+    )
+    root = tmp_path / "explode"
+    res = run_campaign(
+        root,
+        schedule=sched,
+        policy=policy,
+        runner=_ExplodingRunner(),
+        infra_streak_limit=3,
+        max_attempts=1,
+        max_workers=4,
+    )
+    assert res.stop_reason == "infra_streak"
+    assert res.infra_invalid_count >= 3
+    attempts = AttemptStore.read_attempts_readonly(root / "dispatch.sqlite", sched)
+    assert all(a.status == "infra_invalid" for a in attempts)
+    assert all(a.reason == "runner_exception:RuntimeError" for a in attempts)
+
+    class _SlowBudgetExhaustedRunner:
+        def run_cell(
+            self,
+            *,
+            cell: CellSpec,
+            attempt: int,
+            cell_id: str,
+            ledger: BudgetLedger,
+        ) -> CellRunOutcome:
+            time.sleep(0.02)
+            raise BudgetExhaustedError("mid-cell limit reached")
+
+    root_b = tmp_path / "budget-dur"
+    res_b = run_campaign(
+        root_b,
+        schedule=sched,
+        policy=policy,
+        runner=_SlowBudgetExhaustedRunner(),
+        max_attempts=1,
+    )
+    assert res_b.stop_reason == "budget_guard"
+    b_attempts = AttemptStore.read_attempts_readonly(root_b / "dispatch.sqlite", sched)
+    assert len(b_attempts) == 1
+    assert b_attempts[0].duration_sec > 0.0

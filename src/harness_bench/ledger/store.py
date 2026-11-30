@@ -482,63 +482,152 @@ class BudgetLedger:
                 )
         return matches, mismatches
 
-    def cell_totals(self, cell_id: str) -> dict[str, int]:
-        """Aggregate request counts, token counts, and micro-USD costs for one cell."""
-        con = self._connect()
+    @staticmethod
+    def _connect_readonly(db_path: Path, timeout_sec: float = 30.0) -> sqlite3.Connection:
+        con = sqlite3.connect(
+            f"{db_path.resolve().as_uri()}?mode=ro",
+            uri=True,
+            timeout=timeout_sec,
+        )
+        con.execute(f"PRAGMA busy_timeout={int(timeout_sec * 1000)}")
+        return con
+
+    @classmethod
+    def read_cell_totals(
+        cls,
+        db_path: Path,
+        cell_id: str,
+        *,
+        policy: BudgetPolicy | None = None,
+        timeout_sec: float = 30.0,
+    ) -> dict[str, int]:
+        """Read request counts, token counts, and micro-USD costs for one cell strictly read-only.
+
+        Orphaned ``reserved`` rows in an archived crashed ledger are accounted as
+        fenced worst-case exposure without mutating the source database. If
+        ``policy`` is provided and a settled row has no persisted reconciliation
+        verdict yet, rate-card replay is evaluated in memory.
+        """
+        con = cls._connect_readonly(db_path, timeout_sec=timeout_sec)
         try:
-            row = con.execute(
+            rows = con.execute(
                 """
                 SELECT
-                    COALESCE(SUM(CASE WHEN r.state = 'settled' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'fenced' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN rec.verdict = 'match' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN rec.verdict = 'mismatch' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'settled' THEN r.input_uncached ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'settled' THEN r.cache_read ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'settled' THEN r.cache_write ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'settled' THEN r.output_tokens ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'settled' THEN r.cost_micro ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN r.state = 'fenced' THEN r.reserved_micro ELSE 0 END), 0)
+                    r.state,
+                    r.reserved_micro,
+                    r.cost_micro,
+                    r.input_uncached,
+                    r.cache_read,
+                    r.cache_write,
+                    r.output_tokens,
+                    r.reasoning_tokens,
+                    rec.verdict
                 FROM requests r
                 LEFT JOIN reconciliations rec ON rec.request_id = r.id
                 WHERE r.cell_id = ?
                 """,
                 (cell_id,),
-            ).fetchone()
-            assert row is not None
-            return {
-                "requests_settled": int(row[0]),
-                "requests_fenced": int(row[1]),
-                "reconciled_match": int(row[2]),
-                "reconciled_mismatch": int(row[3]),
-                "input_uncached_tokens": int(row[4]),
-                "cache_read_tokens": int(row[5]),
-                "cache_write_tokens": int(row[6]),
-                "output_tokens": int(row[7]),
-                "settled_cost_micro": int(row[8]),
-                "fenced_reserved_micro": int(row[9]),
-            }
+            ).fetchall()
         finally:
             con.close()
 
-    def carry_spend_from(self, source: BudgetLedger) -> int:
-        """Carry ALL terminal spend (scored, superseded, and infra_invalid) into this ledger.
+        requests_settled = 0
+        requests_fenced = 0
+        reconciled_match = 0
+        reconciled_mismatch = 0
+        input_uncached_tokens = 0
+        cache_read_tokens = 0
+        cache_write_tokens = 0
+        output_tokens = 0
+        settled_cost_micro = 0
+        fenced_reserved_micro = 0
 
-        Preserves campaign-wide budget conservation across reseals. Idempotent
-        for identical rows; raises LedgerConflictError on conflicting payloads.
+        for row in rows:
+            state = str(row[0])
+            reserved_micro = int(row[1])
+            cost_micro = int(row[2]) if row[2] is not None else 0
+            in_unc = int(row[3]) if row[3] is not None else 0
+            c_read = int(row[4]) if row[4] is not None else 0
+            c_write = int(row[5]) if row[5] is not None else 0
+            out_tok = int(row[6]) if row[6] is not None else 0
+            reas_tok = int(row[7]) if row[7] is not None else 0
+            verdict = str(row[8]) if row[8] is not None else None
+
+            if state == "settled":
+                requests_settled += 1
+                input_uncached_tokens += in_unc
+                cache_read_tokens += c_read
+                cache_write_tokens += c_write
+                output_tokens += out_tok
+                settled_cost_micro += cost_micro
+                if verdict == "match":
+                    reconciled_match += 1
+                elif verdict == "mismatch":
+                    reconciled_mismatch += 1
+                elif policy is not None:
+                    usage = TokenUsage(
+                        input_uncached=in_unc,
+                        cache_read=c_read,
+                        cache_write=c_write,
+                        output=out_tok,
+                        reasoning=reas_tok,
+                    )
+                    expected = policy.pricing.compute_cost_micro(usage)
+                    if expected == cost_micro:
+                        reconciled_match += 1
+                    else:
+                        reconciled_mismatch += 1
+            elif state in ("fenced", "reserved"):
+                requests_fenced += 1
+                fenced_reserved_micro += reserved_micro
+
+        return {
+            "requests_settled": requests_settled,
+            "requests_fenced": requests_fenced,
+            "reconciled_match": reconciled_match,
+            "reconciled_mismatch": reconciled_mismatch,
+            "input_uncached_tokens": input_uncached_tokens,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_write_tokens": cache_write_tokens,
+            "output_tokens": output_tokens,
+            "settled_cost_micro": settled_cost_micro,
+            "fenced_reserved_micro": fenced_reserved_micro,
+        }
+
+    def cell_totals(self, cell_id: str) -> dict[str, int]:
+        """Aggregate request counts, token counts, and micro-USD costs for one cell (read-only)."""
+        return self.read_cell_totals(
+            self._db_path,
+            cell_id,
+            policy=self._policy,
+            timeout_sec=self._timeout_sec,
+        )
+
+    def carry_spend_from_path(self, source_db: Path) -> int:
+        """Carry ALL spend and active reservations from a source SQLite ledger strictly read-only.
+
+        Any orphaned ``reserved`` rows in the archived source ledger are inserted into
+        the destination ledger as ``fenced`` (``fence_reason="crash_recovery_on_carry"``)
+        without mutating the source database. Preserves campaign-wide budget conservation
+        across reseals. Idempotent for identical rows; raises ``LedgerConflictError`` on
+        conflicting request or reconciliation payloads.
         """
-        if source.policy.pricing != self._policy.pricing:
-            raise PolicyMismatchError(
-                "Cannot carry spend across ledgers with different PricingTier"
-            )
-
-        src_con = source._connect()
+        src_con = self._connect_readonly(source_db, timeout_sec=self._timeout_sec)
         try:
-            req_rows = src_con.execute(
+            policy_row = src_con.execute("SELECT policy_json FROM policy WHERE id = 1").fetchone()
+            if policy_row is None:
+                raise PolicyMismatchError(f"Source ledger {source_db} has no policy metadata")
+            src_policy = BudgetPolicy.model_validate_json(str(policy_row[0]))
+            if src_policy.pricing != self._policy.pricing:
+                raise PolicyMismatchError(
+                    "Cannot carry spend across ledgers with different PricingTier"
+                )
+
+            raw_req_rows = src_con.execute(
                 f"""
                 SELECT {_REQUEST_COLS}
                 FROM requests
-                WHERE state IN ('settled', 'fenced')
+                WHERE state IN ('settled', 'fenced', 'reserved')
                 ORDER BY created_at, id
                 """
             ).fetchall()
@@ -548,11 +637,35 @@ class BudgetLedger:
                        rec.recorded_cost_micro, rec.checked_at
                 FROM reconciliations rec
                 JOIN requests r ON r.id = rec.request_id
-                WHERE r.state IN ('settled', 'fenced')
+                WHERE r.state IN ('settled', 'fenced', 'reserved')
                 """
             ).fetchall()
         finally:
             src_con.close()
+
+        now = time.time()
+        req_rows: list[tuple[object, ...]] = []
+        for row in raw_req_rows:
+            if str(row[4]) == "reserved":
+                normalized = (
+                    row[0],
+                    row[1],
+                    row[2],
+                    row[3],
+                    "fenced",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    "crash_recovery_on_carry",
+                    row[12],
+                    now,
+                )
+                req_rows.append(normalized)
+            else:
+                req_rows.append(tuple(row))
 
         copied = 0
         with self._immediate_tx() as dst_con:
@@ -562,8 +675,8 @@ class BudgetLedger:
                     (row[0],),
                 ).fetchone()
                 if existing is not None:
-                    # Compare semantic fields (excluding timestamps if identical)
-                    if existing[:12] != row[:12]:
+                    # Compare semantic fields (excluding timestamps)
+                    if tuple(existing[:12]) != row[:12]:
                         raise LedgerConflictError(
                             f"Conflicting carried request_id {row[0]!r} in destination ledger"
                         )
@@ -575,9 +688,28 @@ class BudgetLedger:
                 copied += 1
 
             for rec in rec_rows:
+                existing_rec = dst_con.execute(
+                    """
+                    SELECT verdict, expected_cost_micro, recorded_cost_micro
+                    FROM reconciliations
+                    WHERE request_id = ?
+                    """,
+                    (rec[0],),
+                ).fetchone()
+                if existing_rec is not None:
+                    incoming_rec = (str(rec[1]), int(rec[2]), int(rec[3]))
+                    if (
+                        str(existing_rec[0]),
+                        int(existing_rec[1]),
+                        int(existing_rec[2]),
+                    ) != incoming_rec:
+                        raise LedgerConflictError(
+                            f"Conflicting carried reconciliation for request_id {rec[0]!r}"
+                        )
+                    continue
                 dst_con.execute(
                     """
-                    INSERT OR IGNORE INTO reconciliations (
+                    INSERT INTO reconciliations (
                         request_id, verdict, expected_cost_micro, recorded_cost_micro, checked_at
                     ) VALUES (?, ?, ?, ?, ?)
                     """,
@@ -594,3 +726,11 @@ class BudgetLedger:
                     f"Carried requests ({snap.request_count}) exceed request_limit ({self._policy.request_limit})"
                 )
         return copied
+
+    def carry_spend_from(self, source: BudgetLedger) -> int:
+        """Carry ALL spend and active reservations from another BudgetLedger instance."""
+        if source.policy.pricing != self._policy.pricing:
+            raise PolicyMismatchError(
+                "Cannot carry spend across ledgers with different PricingTier"
+            )
+        return self.carry_spend_from_path(source.db_path)

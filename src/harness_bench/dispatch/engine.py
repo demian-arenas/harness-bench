@@ -241,6 +241,47 @@ class AttemptStore:
             )
             return int(cur.rowcount)
 
+    @classmethod
+    def read_attempts_readonly(cls, db_path: Path, schedule: SealedSchedule) -> list[AttemptRow]:
+        """Read all attempt rows from an archived dispatch.sqlite without mutating it."""
+        schedule.verify()
+        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
+        try:
+            con.execute("PRAGMA busy_timeout=30000")
+            meta_row = con.execute(
+                "SELECT value FROM meta WHERE key = 'schedule_sha256'"
+            ).fetchone()
+            if meta_row is None or str(meta_row[0]) != schedule.schedule_sha256:
+                found = str(meta_row[0]) if meta_row is not None else "<missing>"
+                raise ScheduleMismatchError(
+                    f"Existing dispatch.sqlite schedule_sha256={found} != {schedule.schedule_sha256}"
+                )
+            rows = con.execute(
+                """
+                SELECT idx, attempt, cell_id, status, reason, reward,
+                       started_at, finished_at, duration_sec, carried_from
+                FROM attempts
+                ORDER BY idx, attempt
+                """
+            ).fetchall()
+            return [
+                AttemptRow(
+                    idx=int(r[0]),
+                    attempt=int(r[1]),
+                    cell_id=str(r[2]),
+                    status=cast(AttemptStatus, str(r[3])),
+                    reason=str(r[4]),
+                    reward=float(r[5]) if r[5] is not None else None,
+                    started_at=float(r[6]),
+                    finished_at=float(r[7]) if r[7] is not None else None,
+                    duration_sec=float(r[8]),
+                    carried_from=str(r[9]) if r[9] is not None else None,
+                )
+                for r in rows
+            ]
+        finally:
+            con.close()
+
     def list_attempts(self) -> list[AttemptRow]:
         con = self._connect()
         try:
@@ -393,6 +434,7 @@ def run_campaign(
                 f"{cell.harness}-r{cell.repetition}-a{next_attempt}"
             )
             store.mark_started(idx=cell.index, attempt=next_attempt, cell_id=cell_id)
+            cell_started = time.monotonic()
             with lock:
                 executed_box[0] += 1
 
@@ -410,12 +452,19 @@ def run_campaign(
                     outcome=CellRunOutcome(
                         status="infra_invalid",
                         reward=None,
-                        duration_sec=0.0,
+                        duration_sec=round(time.monotonic() - cell_started, 3),
                         reason="budget_guard",
                     ),
                 )
                 _set_stop("budget_guard")
                 return
+            except Exception as exc:
+                outcome = CellRunOutcome(
+                    status="infra_invalid",
+                    reward=None,
+                    duration_sec=round(time.monotonic() - cell_started, 3),
+                    reason=f"runner_exception:{type(exc).__name__}",
+                )
 
             store.mark_finished(idx=cell.index, attempt=next_attempt, outcome=outcome)
             with lock:
@@ -497,14 +546,20 @@ def carry_campaign(
             "Cannot carry across schedules with different schedule_sha256: "
             f"{source_schedule.schedule_sha256} != {dest_schedule.schedule_sha256}"
         )
+    if source_schedule.seal_sha256 == dest_schedule.seal_sha256:
+        raise ScheduleMismatchError(
+            "Cannot carry into a root with identical seal_sha256 "
+            f"({dest_schedule.seal_sha256[:12]}...); bump code_version when resealing to avoid cell_id collisions"
+        )
 
-    src_store = AttemptStore(source_root / "dispatch.sqlite", source_schedule)
-    src_ledger = BudgetLedger(source_root / "budget.sqlite", policy)
+    src_attempts = AttemptStore.read_attempts_readonly(
+        source_root / "dispatch.sqlite", source_schedule
+    )
     dst_store, dst_ledger = init_campaign_root(dest_root, schedule=dest_schedule, policy=policy)
 
     cell_by_idx = {c.index: c for c in dest_schedule.cells}
     attempts_by_idx: dict[int, list[AttemptRow]] = {}
-    for row in src_store.list_attempts():
+    for row in src_attempts:
         attempts_by_idx.setdefault(row.idx, []).append(row)
 
     carried_scored = 0
@@ -526,8 +581,8 @@ def carry_campaign(
         dst_store.insert_carried_attempt(winner, source_label=source_root.name)
         carried_scored += 1
 
-    # Carry ALL terminal spend from source_root (scored, superseded, and infra_invalid).
-    copied_ledger_rows = dst_ledger.carry_spend_from(src_ledger)
+    # Carry ALL spend and orphaned reservations strictly read-only from source_root.
+    copied_ledger_rows = dst_ledger.carry_spend_from_path(source_root / "budget.sqlite")
 
     report = CarryReport(
         source_root=source_root.name,
@@ -568,31 +623,49 @@ def collect_failure_inclusive_records(
     roots: list[Path],
     policy: BudgetPolicy,
 ) -> list[CellAttemptRecord]:
-    """Collect every physical attempt across chronological roots without double-counting."""
+    """Collect every physical attempt across chronological roots strictly read-only.
+
+    Validates that all roots share the same ``schedule_sha256`` and never mutates
+    archived SQLite databases.
+    """
     if not roots:
         raise ValueError("roots must be non-empty")
 
     final_root = roots[-1]
     final_schedule = SealedSchedule.load(final_root / "frozen" / "seal.json")
-    final_store = AttemptStore(final_root / "dispatch.sqlite", final_schedule)
-    final_scored_cell_ids = {r.cell_id for r in final_store.list_attempts() if r.status == "scored"}
+    final_attempts = AttemptStore.read_attempts_readonly(
+        final_root / "dispatch.sqlite", final_schedule
+    )
+    final_scored_cell_ids = {r.cell_id for r in final_attempts if r.status == "scored"}
 
     seen_cell_ids: set[str] = set()
     records: list[CellAttemptRecord] = []
 
     for root in roots:
         schedule = SealedSchedule.load(root / "frozen" / "seal.json")
+        if schedule.schedule_sha256 != final_schedule.schedule_sha256:
+            raise ScheduleMismatchError(
+                f"Root {root} schedule_sha256={schedule.schedule_sha256} != "
+                f"final root {final_root} schedule_sha256={final_schedule.schedule_sha256}"
+            )
         cell_by_idx = {c.index: c for c in schedule.cells}
-        store = AttemptStore(root / "dispatch.sqlite", schedule)
-        ledger = BudgetLedger(root / "budget.sqlite", policy)
-        ledger.reconcile_all()
+        attempts = AttemptStore.read_attempts_readonly(root / "dispatch.sqlite", schedule)
+        budget_db = root / "budget.sqlite"
 
-        for row in store.list_attempts():
+        for row in attempts:
             if row.cell_id in seen_cell_ids:
                 continue
             seen_cell_ids.add(row.cell_id)
             cell = cell_by_idx[row.idx]
-            totals = ledger.cell_totals(row.cell_id)
+            totals = BudgetLedger.read_cell_totals(budget_db, row.cell_id, policy=policy)
+            exported_status: AttemptStatus = (
+                "infra_invalid" if row.status == "started" else row.status
+            )
+            exported_reason = (
+                "crash_interrupted"
+                if row.status == "started" and row.reason == "in_progress"
+                else row.reason
+            )
             records.append(
                 CellAttemptRecord(
                     study_id=study_id,
@@ -603,7 +676,7 @@ def collect_failure_inclusive_records(
                     harness=cell.harness,
                     repetition=cell.repetition,
                     attempt=row.attempt,
-                    status=row.status,
+                    status=exported_status,
                     is_final_scored=row.cell_id in final_scored_cell_ids,
                     reward=row.reward,
                     duration_sec=row.duration_sec,
@@ -617,7 +690,7 @@ def collect_failure_inclusive_records(
                     output_tokens=totals["output_tokens"],
                     settled_cost_micro=totals["settled_cost_micro"],
                     fenced_reserved_micro=totals["fenced_reserved_micro"],
-                    reason=row.reason,
+                    reason=exported_reason,
                 )
             )
 

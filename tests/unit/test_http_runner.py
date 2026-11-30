@@ -106,10 +106,77 @@ def test_openai_http_runner_settles_and_fences_real_http(tmp_path: Path) -> None
         server.server_close()
 
 
-def test_openai_http_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_openai_http_config_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:8080/v1/")
     monkeypatch.setenv("LLM_API_KEY", "dummy")
     monkeypatch.setenv("LLM_MODEL", "gpt-6.1-terra")
     cfg = OpenAIHttpConfig.from_env()
     assert cfg.base_url == "http://127.0.0.1:8080/v1"
     assert cfg.model == "gpt-6.1-terra"
+
+    # Also verify .env fallback works without overriding explicit environment variables.
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        'LLM_BASE_URL="http://127.0.0.1:9000/v1/"\n'
+        "LLM_API_KEY='dotenv-key'\n"
+        "LLM_MODEL=gpt-6.1-terra\n",
+        encoding="utf-8",
+    )
+    cfg2 = OpenAIHttpConfig.from_env(dotenv_path=dotenv)
+    assert cfg2.base_url == "http://127.0.0.1:9000/v1"
+    assert cfg2.api_key == "dotenv-key"
+    assert cfg2.model == "gpt-6.1-terra"
+
+
+def test_openai_http_runner_fences_malformed_payloads_before_settlement(tmp_path: Path) -> None:
+    valid_usage = {
+        "prompt_tokens": 500,
+        "completion_tokens": 20,
+        "total_tokens": 520,
+    }
+    server, base_url = _start_mock_server(
+        [
+            # Valid usage but malformed choices (missing message.content) -> must fence cleanly
+            (200, {"choices": [{"delta": {"content": "stream"}}], "usage": valid_usage}),
+            # Non-dict JSON body -> must fence cleanly
+            (200, "[]"),
+            # Empty choices list -> must fence cleanly
+            (200, {"choices": [], "usage": valid_usage}),
+            # Valid payload, but grader returns out-of-range reward -> settled, cell infra_invalid
+            (200, {"choices": [{"message": {"content": "BAD_GRADE"}}], "usage": valid_usage}),
+        ]
+    )
+    try:
+        policy = BudgetPolicy(
+            limit_micro=30_000_000, budget_guard_micro=2_000_000, request_limit=20
+        )
+        sched = build_sealed_schedule(
+            tasks=["t1", "t2", "t3", "t4"],
+            harnesses=["http-agent"],
+            repetitions=1,
+            seed=12,
+        )
+        runner = OpenAIHttpRunner(
+            OpenAIHttpConfig(base_url=base_url, api_key="test-token", model="gpt-6.1-terra"),
+            grader=lambda _cell, text: 2.5 if "BAD_GRADE" in text else 1.0,
+        )
+        result = run_campaign(
+            tmp_path / "malformed",
+            schedule=sched,
+            policy=policy,
+            runner=runner,
+            max_attempts=1,
+            infra_streak_limit=10,
+        )
+        assert result.stop_reason == "completed"
+        assert result.scored_cells == 0
+        assert result.infra_invalid_count == 4
+        snap = BudgetLedger(tmp_path / "malformed" / "budget.sqlite", policy).snapshot()
+        assert snap.fenced_count == 3
+        assert snap.settled_count == 1
+    finally:
+        server.shutdown()
+        server.server_close()

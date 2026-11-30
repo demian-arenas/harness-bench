@@ -1,4 +1,4 @@
-"""OpenAI-compatible HTTP CellRunner wired to BudgetLedger."""
+"""OpenAI-compatible HTTP CellRunner wired to BudgetLedger with stdlib .env loading."""
 
 from __future__ import annotations
 
@@ -9,10 +9,28 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from harness_bench.dispatch import CellRunOutcome
 from harness_bench.domain import CellSpec, sha256_bytes
 from harness_bench.ledger import BudgetLedger, MalformedUsageFencedError
+
+
+def load_dotenv(path: Path) -> dict[str, str]:
+    """Parse simple KEY=VALUE entries from a .env file without mutating os.environ."""
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            values[key] = val
+    return values
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,12 +43,17 @@ class OpenAIHttpConfig:
     timeout_sec: float = 60.0
 
     @classmethod
-    def from_env(cls) -> OpenAIHttpConfig:
-        base_url = os.environ.get("LLM_BASE_URL", "").strip().rstrip("/")
-        api_key = os.environ.get("LLM_API_KEY", "").strip()
-        model = os.environ.get("LLM_MODEL", "").strip()
+    def from_env(cls, *, dotenv_path: Path | None = None) -> OpenAIHttpConfig:
+        file_env = load_dotenv(dotenv_path) if dotenv_path is not None else {}
+
+        def _get(key: str) -> str:
+            return os.environ.get(key, file_env.get(key, "")).strip()
+
+        base_url = _get("LLM_BASE_URL").rstrip("/")
+        api_key = _get("LLM_API_KEY")
+        model = _get("LLM_MODEL")
         if not base_url or not model:
-            raise ValueError("LLM_BASE_URL and LLM_MODEL environment variables are required")
+            raise ValueError("LLM_BASE_URL and LLM_MODEL are required in environment or .env")
         return cls(base_url=base_url, api_key=api_key, model=model)
 
 
@@ -47,8 +70,33 @@ def _default_prompt_builder(cell: CellSpec) -> list[dict[str, str]]:
     ]
 
 
+def _extract_response_fields(body: str) -> tuple[dict[str, object], str]:
+    """Parse and validate JSON response structure BEFORE settling the ledger."""
+    data = json.loads(body)
+    if not isinstance(data, dict):
+        raise ValueError("HTTP response body must be a JSON object")
+
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        raise ValueError("Missing usage object in HTTP response")
+
+    choices = data.get("choices")
+    if not isinstance(choices, list) or len(choices) == 0:
+        raise ValueError("Missing or empty choices array in HTTP response")
+
+    first = choices[0]
+    if not isinstance(first, dict):
+        raise ValueError("First choice entry must be an object")
+
+    message = first.get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+        raise ValueError("Choice message.content must be a string")
+
+    return usage, message["content"]
+
+
 class OpenAIHttpRunner:
-    """Minimal stdlib HTTP CellRunner demonstrating live ledger reserve/settle/fence."""
+    """Single-turn stdlib HTTP CellRunner demonstrating live ledger reserve/settle/fence."""
 
     def __init__(
         self,
@@ -104,14 +152,21 @@ class OpenAIHttpRunner:
                 reason="gateway_transport_error",
             )
 
+        # Parse and validate full response structure BEFORE calling ledger.settle()
+        # so malformed payloads always fence cleanly and never call fence() post-settle.
         try:
-            data = json.loads(body)
-            usage = data.get("usage")
-            if not isinstance(usage, dict):
-                raise ValueError("Missing usage object in HTTP response")
+            usage, content = _extract_response_fields(body)
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            ledger.fence(request_id=req_id, reason=f"malformed_response:{type(exc).__name__}")
+            return CellRunOutcome(
+                status="infra_invalid",
+                reward=None,
+                duration_sec=round(time.monotonic() - started, 3),
+                reason="gateway_malformed_response",
+            )
+
+        try:
             ledger.settle(request_id=req_id, raw_usage=usage)
-            choices = data.get("choices") or []
-            content = str(choices[0]["message"]["content"]) if choices else ""
         except MalformedUsageFencedError:
             return CellRunOutcome(
                 status="infra_invalid",
@@ -119,16 +174,19 @@ class OpenAIHttpRunner:
                 duration_sec=round(time.monotonic() - started, 3),
                 reason="gateway_accounting_error",
             )
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            ledger.fence(request_id=req_id, reason=f"malformed_response:{type(exc).__name__}")
+
+        try:
+            reward = float(self._grader(cell, content))
+            if not (0.0 <= reward <= 1.0):
+                raise ValueError(f"Grader reward out of [0, 1]: {reward}")
+        except Exception:
             return CellRunOutcome(
                 status="infra_invalid",
                 reward=None,
                 duration_sec=round(time.monotonic() - started, 3),
-                reason="gateway_truncated_stream",
+                reason="grader_error",
             )
 
-        reward = float(self._grader(cell, content))
         return CellRunOutcome(
             status="scored",
             reward=reward,

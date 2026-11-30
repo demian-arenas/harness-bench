@@ -65,9 +65,13 @@ def test_boundary_checker_catches_illegal_import(tmp_path: Path) -> None:
         "from harness_bench.ledger import store\n",
         encoding="utf-8",
     )
+    (pkg / "domain" / "bad_rel.py").write_text(
+        "from .. import ledger\n",
+        encoding="utf-8",
+    )
     errors = check_boundaries.check_boundaries(tmp_path / "src")
-    assert len(errors) == 1
-    assert "layer 'domain' cannot import 'ledger'" in errors[0]
+    assert len(errors) == 2
+    assert all("layer 'domain' cannot import 'ledger'" in e for e in errors)
 
 
 def test_boundary_checker_passes_on_repo() -> None:
