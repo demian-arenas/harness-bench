@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -140,40 +141,56 @@ class OpenAIHttpRunner:
             headers=headers,
             method="POST",
         )
+        settled = False
         try:
-            with urllib.request.urlopen(http_req, timeout=self._config.timeout_sec) as resp:
-                body = resp.read().decode("utf-8")
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            ledger.fence(request_id=req_id, reason=f"http_error:{type(exc).__name__}")
-            return CellRunOutcome(
-                status="infra_invalid",
-                reward=None,
-                duration_sec=round(time.monotonic() - started, 3),
-                reason="gateway_transport_error",
-            )
+            try:
+                with urllib.request.urlopen(http_req, timeout=self._config.timeout_sec) as resp:
+                    body = resp.read().decode("utf-8")
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                TimeoutError,
+                OSError,
+                UnicodeDecodeError,
+            ) as exc:
+                ledger.fence(request_id=req_id, reason=f"http_error:{type(exc).__name__}")
+                settled = True
+                return CellRunOutcome(
+                    status="infra_invalid",
+                    reward=None,
+                    duration_sec=round(time.monotonic() - started, 3),
+                    reason="gateway_transport_error",
+                )
 
-        # Parse and validate full response structure BEFORE calling ledger.settle()
-        # so malformed payloads always fence cleanly and never call fence() post-settle.
-        try:
-            usage, content = _extract_response_fields(body)
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            ledger.fence(request_id=req_id, reason=f"malformed_response:{type(exc).__name__}")
-            return CellRunOutcome(
-                status="infra_invalid",
-                reward=None,
-                duration_sec=round(time.monotonic() - started, 3),
-                reason="gateway_malformed_response",
-            )
+            # Parse and validate full response structure BEFORE calling ledger.settle()
+            # so malformed payloads always fence cleanly and never call fence() post-settle.
+            try:
+                usage, content = _extract_response_fields(body)
+            except (ValueError, KeyError, IndexError, TypeError) as exc:
+                ledger.fence(request_id=req_id, reason=f"malformed_response:{type(exc).__name__}")
+                settled = True
+                return CellRunOutcome(
+                    status="infra_invalid",
+                    reward=None,
+                    duration_sec=round(time.monotonic() - started, 3),
+                    reason="gateway_malformed_response",
+                )
 
-        try:
-            ledger.settle(request_id=req_id, raw_usage=usage)
-        except MalformedUsageFencedError:
-            return CellRunOutcome(
-                status="infra_invalid",
-                reward=None,
-                duration_sec=round(time.monotonic() - started, 3),
-                reason="gateway_accounting_error",
-            )
+            try:
+                ledger.settle(request_id=req_id, raw_usage=usage)
+                settled = True
+            except MalformedUsageFencedError:
+                settled = True
+                return CellRunOutcome(
+                    status="infra_invalid",
+                    reward=None,
+                    duration_sec=round(time.monotonic() - started, 3),
+                    reason="gateway_accounting_error",
+                )
+        except Exception as exc:
+            if not settled:
+                ledger.fence_cell_reserved(cell_id, reason=f"runner_error:{type(exc).__name__}")
+            raise
 
         try:
             reward = float(self._grader(cell, content))

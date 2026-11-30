@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -10,6 +12,7 @@ import pytest
 
 from harness_bench.dispatch import (
     AttemptStore,
+    CampaignLockError,
     CellRunOutcome,
     ScheduleMismatchError,
     carry_campaign,
@@ -301,3 +304,124 @@ def test_worker_pool_handles_runner_exception_and_records_budget_duration(tmp_pa
     b_attempts = AttemptStore.read_attempts_readonly(root_b / "dispatch.sqlite", sched)
     assert len(b_attempts) == 1
     assert b_attempts[0].duration_sec > 0.0
+
+
+def test_carry_failure_leaves_zero_carried_attempts_in_dest(tmp_path: Path) -> None:
+    """If ledger carry fails closed, destination dispatch.sqlite must have 0 carried attempts."""
+    big_policy = BudgetPolicy(
+        limit_micro=50_000_000, budget_guard_micro=5_000_000, request_limit=100
+    )
+    s1 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=19, code_version="v1"
+    )
+    src = tmp_path / "src"
+    run_campaign(src, schedule=s1, policy=big_policy, runner=DeterministicFixtureRunner())
+
+    s2 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=19, code_version="v2"
+    )
+    tiny_policy = BudgetPolicy(limit_micro=100, budget_guard_micro=0, request_limit=100)
+    dst = tmp_path / "dst"
+    with pytest.raises(BudgetExhaustedError):
+        carry_campaign(source_root=src, dest_root=dst, dest_schedule=s2, policy=tiny_policy)
+
+    assert AttemptStore.read_attempts_readonly(dst / "dispatch.sqlite", s2) == []
+    assert BudgetLedger(dst / "budget.sqlite", tiny_policy).snapshot().request_count == 0
+
+
+def test_single_writer_lock_blocks_concurrent_run_on_same_root(tmp_path: Path) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _BlockingRunner:
+        def run_cell(
+            self,
+            *,
+            cell: CellSpec,
+            attempt: int,
+            cell_id: str,
+            ledger: BudgetLedger,
+        ) -> CellRunOutcome:
+            entered.set()
+            release.wait(timeout=5.0)
+            return CellRunOutcome(status="scored", reward=1.0, duration_sec=0.1, reason="completed")
+
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=50)
+    sched = build_sealed_schedule(
+        tasks=["t1"], harnesses=["h1"], repetitions=1, seed=21, code_version="v1"
+    )
+    root = tmp_path / "locked-root"
+    res_box: list[object] = []
+
+    def _first() -> None:
+        res_box.append(run_campaign(root, schedule=sched, policy=policy, runner=_BlockingRunner()))
+
+    t = threading.Thread(target=_first)
+    t.start()
+    assert entered.wait(timeout=5.0)
+    try:
+        with pytest.raises(CampaignLockError):
+            run_campaign(root, schedule=sched, policy=policy, runner=DeterministicFixtureRunner())
+    finally:
+        release.set()
+        t.join(timeout=5.0)
+
+    assert len(res_box) == 1
+    assert (
+        AttemptStore.read_attempts_readonly(root / "dispatch.sqlite", sched)[0].status == "scored"
+    )
+
+
+def test_runner_exception_fences_open_reservation_and_sets_incomplete(tmp_path: Path) -> None:
+    class _ReserveThenCrashRunner:
+        def run_cell(
+            self,
+            *,
+            cell: CellSpec,
+            attempt: int,
+            cell_id: str,
+            ledger: BudgetLedger,
+        ) -> CellRunOutcome:
+            ledger.reserve(request_id=f"{cell_id}-r0", cell_id=cell_id, wire_sha256="w0")
+            raise RuntimeError("mid-call crash")
+
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=50)
+    sched = build_sealed_schedule(
+        tasks=["t1"], harnesses=["h1"], repetitions=1, seed=23, code_version="v1"
+    )
+    root = tmp_path / "reserve-crash"
+    res = run_campaign(
+        root,
+        schedule=sched,
+        policy=policy,
+        runner=_ReserveThenCrashRunner(),
+        max_attempts=1,
+        infra_streak_limit=10,
+    )
+    assert res.stop_reason == "incomplete"
+    snap = BudgetLedger(root / "budget.sqlite", policy).snapshot()
+    assert snap.reserved_count == 0
+    assert snap.fenced_count == 1
+
+
+def test_readonly_0555_archived_root_collects_cleanly(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=50)
+    sched = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=29, code_version="v1"
+    )
+    archived = tmp_path / "archived"
+    run_campaign(archived, schedule=sched, policy=policy, runner=DeterministicFixtureRunner())
+
+    # Protect archived directory and files as strictly read-only (0555 / 0444).
+    all_paths = [archived, *sorted(archived.rglob("*"))]
+    try:
+        for p in reversed(all_paths):
+            os.chmod(p, 0o444 if p.is_file() else 0o555)
+        records = collect_failure_inclusive_records(
+            study_id="ro-0555", roots=[archived], policy=policy
+        )
+        assert len(records) == 2
+        assert all(r.is_final_scored for r in records)
+    finally:
+        for p in all_paths:
+            os.chmod(p, 0o644 if p.is_file() else 0o755)

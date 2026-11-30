@@ -35,6 +35,7 @@ def _mp_reserve_worker(args: tuple[str, int, int, int]) -> bool:
             cell_id=f"mp-cell-{idx % 4}",
             wire_sha256=f"mp-sha-{idx}",
             reservation_micro=1_000_000,
+            allow_under_reservation=True,
         )
         return True
     except BudgetExhaustedError:
@@ -132,9 +133,22 @@ def test_malformed_and_overrun_usage_fence_without_undercounting(tmp_path: Path)
     row = ledger.get_request("req-bad")
     assert row is not None and row.state == "fenced"
 
-    # Undersized custom reservation overrun: must fence at actual cost_micro, never undercount.
+    # Undersized custom reservation is rejected by default unless explicitly opted in.
+    with pytest.raises(ValueError, match="worst_case_reservation_micro"):
+        ledger.reserve(
+            request_id="req-under-blocked",
+            cell_id="cell-2",
+            wire_sha256="def",
+            reservation_micro=100,
+        )
+
+    # Explicit opt-in overrun: must fence at actual cost_micro, never undercount, and preserve tokens.
     ledger.reserve(
-        request_id="req-overrun", cell_id="cell-2", wire_sha256="def", reservation_micro=100
+        request_id="req-overrun",
+        cell_id="cell-2",
+        wire_sha256="def",
+        reservation_micro=100,
+        allow_under_reservation=True,
     )
     with pytest.raises(MalformedUsageFencedError):
         ledger.settle(
@@ -146,6 +160,9 @@ def test_malformed_and_overrun_usage_fence_without_undercounting(tmp_path: Path)
     assert over_row.state == "fenced"
     assert over_row.reserved_micro == 10_500
     assert over_row.cost_micro == 10_500
+    totals = ledger.cell_totals("cell-2")
+    assert totals["input_uncached_tokens"] == 10_000
+    assert totals["output_tokens"] == 100
 
 
 def test_policy_mismatch_duplicate_and_carry_conflict(tmp_path: Path) -> None:
@@ -198,6 +215,7 @@ def test_thread_concurrent_reservations_respect_limit(tmp_path: Path) -> None:
                 cell_id=f"cell-{idx % 4}",
                 wire_sha256=f"sha-{idx}",
                 reservation_micro=1_000_000,
+                allow_under_reservation=True,
             )
             return True
         except BudgetExhaustedError:
@@ -277,3 +295,16 @@ def test_carry_spend_rejects_conflicting_reconciliation_verdict(tmp_path: Path) 
 
     with pytest.raises(LedgerConflictError):
         dst.carry_spend_from(src)
+
+
+def test_concurrent_first_time_ledger_initialization(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=1_000_000, request_limit=20)
+    for round_idx in range(5):
+        db = tmp_path / f"fresh-{round_idx}.sqlite"
+
+        def _open(_i: int, target: Path = db) -> int:
+            return BudgetLedger(target, policy).snapshot().request_count
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            counts = list(pool.map(_open, range(6)))
+        assert counts == [0] * 6

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -171,12 +172,74 @@ def test_openai_http_runner_fences_malformed_payloads_before_settlement(tmp_path
             max_attempts=1,
             infra_streak_limit=10,
         )
-        assert result.stop_reason == "completed"
+        assert result.stop_reason == "incomplete"
         assert result.scored_cells == 0
         assert result.infra_invalid_count == 4
         snap = BudgetLedger(tmp_path / "malformed" / "budget.sqlite", policy).snapshot()
         assert snap.fenced_count == 3
         assert snap.settled_count == 1
+        assert snap.reserved_count == 0
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_openai_http_runner_fences_truncated_chunked_and_invalid_utf8(tmp_path: Path) -> None:
+    """Raw TCP payloads causing IncompleteRead and UnicodeDecodeError must fence cleanly."""
+    raw_responses = [
+        # Truncated chunked response -> raises http.client.IncompleteRead
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n50\r\nhello",
+        # Invalid UTF-8 bytes -> raises UnicodeDecodeError
+        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Type: application/json\r\n\r\n\xff\xfe\xfd\xfc",
+    ]
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    port = srv.getsockname()[1]
+
+    def _serve() -> None:
+        for payload in raw_responses:
+            conn, _ = srv.accept()
+            try:
+                _ = conn.recv(4096)
+                conn.sendall(payload)
+            finally:
+                conn.close()
+
+    t = threading.Thread(target=_serve, daemon=True)
+    t.start()
+    try:
+        policy = BudgetPolicy(
+            limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=20
+        )
+        sched = build_sealed_schedule(
+            tasks=["t-trunc", "t-utf8"], harnesses=["http-agent"], repetitions=1, seed=13
+        )
+        runner = OpenAIHttpRunner(
+            OpenAIHttpConfig(
+                base_url=f"http://127.0.0.1:{port}",
+                api_key="test-token",
+                model="gpt-6.1-terra",
+                timeout_sec=5.0,
+            ),
+            grader=lambda _cell, _text: 1.0,
+        )
+        result = run_campaign(
+            tmp_path / "truncated",
+            schedule=sched,
+            policy=policy,
+            runner=runner,
+            max_attempts=1,
+            infra_streak_limit=10,
+        )
+        assert result.stop_reason == "incomplete"
+        assert result.scored_cells == 0
+        assert result.infra_invalid_count == 2
+        snap = BudgetLedger(tmp_path / "truncated" / "budget.sqlite", policy).snapshot()
+        assert snap.fenced_count == 2
+        assert snap.reserved_count == 0
+        assert snap.settled_count == 0
+    finally:
+        t.join(timeout=5.0)
+        srv.close()

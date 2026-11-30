@@ -140,12 +140,25 @@ class BudgetLedger:
             con.close()
 
     def _initialize(self) -> None:
-        # Create schema first (outside explicit BEGIN IMMEDIATE because executescript commits).
-        con = self._connect()
-        try:
-            con.executescript(SCHEMA_SQL)
-        finally:
-            con.close()
+        # Retry boundedly on SQLite BUSY/LOCKED during concurrent first-time WAL/schema setup.
+        last_err: sqlite3.OperationalError | None = None
+        for attempt in range(25):
+            con: sqlite3.Connection | None = None
+            try:
+                con = self._connect()
+                con.executescript(SCHEMA_SQL)
+                last_err = None
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                    raise
+                last_err = exc
+                time.sleep(0.01 * (attempt + 1))
+            finally:
+                if con is not None:
+                    con.close()
+        if last_err is not None:
+            raise last_err
 
         expected_sha = self._policy.policy_sha256()
         policy_json = canonical_json(self._policy.model_dump(mode="json"))
@@ -160,6 +173,14 @@ class BudgetLedger:
                 raise PolicyMismatchError(
                     f"Existing ledger policy_sha256={row[0]} does not match {expected_sha}"
                 )
+
+    def checkpoint(self) -> None:
+        """Truncate WAL into the main SQLite file so archived roots are readable under chmod 0555."""
+        con = self._connect()
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            con.close()
 
     def _snapshot_in_tx(self, con: sqlite3.Connection) -> LedgerSnapshot:
         row = con.execute(
@@ -242,15 +263,22 @@ class BudgetLedger:
         cell_id: str,
         wire_sha256: str,
         reservation_micro: int | None = None,
+        allow_under_reservation: bool = False,
     ) -> LedgerRequest:
-        """Reserve worst-case micro-USD before forwarding, or reject admission."""
-        reserve_amount = (
-            self._policy.pricing.worst_case_reservation_micro()
-            if reservation_micro is None
-            else reservation_micro
-        )
+        """Reserve worst-case micro-USD before forwarding, or reject admission.
+
+        Custom ``reservation_micro`` values below ``worst_case_reservation_micro()``
+        are rejected unless ``allow_under_reservation=True`` is explicitly passed.
+        """
+        worst_case = self._policy.pricing.worst_case_reservation_micro()
+        reserve_amount = worst_case if reservation_micro is None else reservation_micro
         if reserve_amount <= 0:
             raise ValueError("reservation_micro must be strictly positive")
+        if not allow_under_reservation and reserve_amount < worst_case:
+            raise ValueError(
+                f"reservation_micro ({reserve_amount}) is below worst_case_reservation_micro "
+                f"({worst_case}); pass allow_under_reservation=True to opt in to tighter caps"
+            )
 
         now = time.time()
         with self._immediate_tx() as con:
@@ -416,6 +444,20 @@ class BudgetLedger:
             assert fenced_row is not None
             return self._row_to_request(fenced_row)
 
+    def fence_cell_reserved(self, cell_id: str, *, reason: str) -> int:
+        """Fence any open in-flight reservations belonging to one cell_id."""
+        now = time.time()
+        with self._immediate_tx() as con:
+            cur = con.execute(
+                """
+                UPDATE requests
+                SET state = 'fenced', fence_reason = ?, updated_at = ?
+                WHERE cell_id = ? AND state = 'reserved'
+                """,
+                (reason, now, cell_id),
+            )
+            return int(cur.rowcount)
+
     def fence_all_reserved(self, *, reason: str = "crash_recovery") -> int:
         """Fence all orphaned in-flight reservations after a crash or unclean stop."""
         now = time.time()
@@ -484,13 +526,27 @@ class BudgetLedger:
 
     @staticmethod
     def _connect_readonly(db_path: Path, timeout_sec: float = 30.0) -> sqlite3.Connection:
-        con = sqlite3.connect(
-            f"{db_path.resolve().as_uri()}?mode=ro",
-            uri=True,
-            timeout=timeout_sec,
-        )
-        con.execute(f"PRAGMA busy_timeout={int(timeout_sec * 1000)}")
-        return con
+        resolved = db_path.resolve()
+        try:
+            con = sqlite3.connect(
+                f"{resolved.as_uri()}?mode=ro",
+                uri=True,
+                timeout=timeout_sec,
+            )
+            con.execute(f"PRAGMA busy_timeout={int(timeout_sec * 1000)}")
+            # Probe a schema read so WAL-on-0555 OperationalError surfaces here.
+            con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            return con
+        except sqlite3.OperationalError:
+            wal_path = Path(f"{resolved}-wal")
+            if wal_path.exists() and wal_path.stat().st_size > 0:
+                raise
+            # Safe immutable fallback only when no non-empty WAL exists (e.g. chmod 0555 archive).
+            return sqlite3.connect(
+                f"{resolved.as_uri()}?mode=ro&immutable=1",
+                uri=True,
+                timeout=timeout_sec,
+            )
 
     @classmethod
     def read_cell_totals(
@@ -580,6 +636,11 @@ class BudgetLedger:
             elif state in ("fenced", "reserved"):
                 requests_fenced += 1
                 fenced_reserved_micro += reserved_micro
+                # Preserve token counters recorded on overrun-fenced rows if present.
+                input_uncached_tokens += in_unc
+                cache_read_tokens += c_read
+                cache_write_tokens += c_write
+                output_tokens += out_tok
 
         return {
             "requests_settled": requests_settled,

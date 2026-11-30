@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import fcntl
 import json
 import sqlite3
 import threading
@@ -22,7 +23,7 @@ from harness_bench.domain import (
 from harness_bench.ledger import BudgetExhaustedError, BudgetLedger
 from harness_bench.schedule import SealedSchedule
 
-StopReason = Literal["completed", "infra_streak", "budget_guard", "running"]
+StopReason = Literal["completed", "incomplete", "infra_streak", "budget_guard", "running"]
 
 DISPATCH_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -52,6 +53,28 @@ class DispatchError(Exception):
 
 class ScheduleMismatchError(DispatchError):
     """Raised when opening or carrying across incompatible schedules."""
+
+
+class CampaignLockError(DispatchError):
+    """Raised when another active writer already holds a campaign root lock."""
+
+
+@contextmanager
+def _campaign_root_lock(root: Path) -> Iterator[None]:
+    """Acquire an exclusive non-blocking single-writer flock on ``root/.lock``."""
+    root.mkdir(parents=True, exist_ok=True)
+    lock_path = root / ".lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise CampaignLockError(
+                f"Campaign root {root} is already locked by another active writer"
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,11 +172,24 @@ class AttemptStore:
 
     def _initialize(self) -> None:
         self._schedule.verify()
-        con = self._connect()
-        try:
-            con.executescript(DISPATCH_SCHEMA_SQL)
-        finally:
-            con.close()
+        last_err: sqlite3.OperationalError | None = None
+        for attempt in range(25):
+            con: sqlite3.Connection | None = None
+            try:
+                con = self._connect()
+                con.executescript(DISPATCH_SCHEMA_SQL)
+                last_err = None
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                    raise
+                last_err = exc
+                time.sleep(0.01 * (attempt + 1))
+            finally:
+                if con is not None:
+                    con.close()
+        if last_err is not None:
+            raise last_err
 
         with self._immediate_tx() as tx:
             row = tx.execute("SELECT value FROM meta WHERE key = 'schedule_sha256'").fetchone()
@@ -171,6 +207,14 @@ class AttemptStore:
                 raise ScheduleMismatchError(
                     f"Existing dispatch.sqlite schedule_sha256={row[0]} != {self._schedule.schedule_sha256}"
                 )
+
+    def checkpoint(self) -> None:
+        """Truncate WAL into the main SQLite file so archived roots are readable under chmod 0555."""
+        con = self._connect()
+        try:
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            con.close()
 
     def set_stop_reason(self, reason: StopReason) -> None:
         with self._immediate_tx() as con:
@@ -242,12 +286,29 @@ class AttemptStore:
             return int(cur.rowcount)
 
     @classmethod
+    def _connect_readonly(cls, db_path: Path) -> sqlite3.Connection:
+        resolved = db_path.resolve()
+        try:
+            con = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True, timeout=30.0)
+            con.execute("PRAGMA busy_timeout=30000")
+            con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            return con
+        except sqlite3.OperationalError:
+            wal_path = Path(f"{resolved}-wal")
+            if wal_path.exists() and wal_path.stat().st_size > 0:
+                raise
+            return sqlite3.connect(
+                f"{resolved.as_uri()}?mode=ro&immutable=1",
+                uri=True,
+                timeout=30.0,
+            )
+
+    @classmethod
     def read_attempts_readonly(cls, db_path: Path, schedule: SealedSchedule) -> list[AttemptRow]:
         """Read all attempt rows from an archived dispatch.sqlite without mutating it."""
         schedule.verify()
-        con = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
+        con = cls._connect_readonly(db_path)
         try:
-            con.execute("PRAGMA busy_timeout=30000")
             meta_row = con.execute(
                 "SELECT value FROM meta WHERE key = 'schedule_sha256'"
             ).fetchone()
@@ -311,47 +372,59 @@ class AttemptStore:
         finally:
             con.close()
 
+    def insert_carried_attempts_batch(
+        self,
+        rows: list[AttemptRow],
+        *,
+        source_label: str,
+    ) -> int:
+        """Atomically insert carried attempts in one SQLite transaction, failing on conflicts."""
+        inserted = 0
+        with self._immediate_tx() as con:
+            for row in rows:
+                existing = con.execute(
+                    """
+                    SELECT cell_id, status, reason, reward, duration_sec
+                    FROM attempts
+                    WHERE idx = ? AND attempt = ?
+                    """,
+                    (row.idx, row.attempt),
+                ).fetchone()
+                if existing is not None:
+                    expected = (row.cell_id, row.status, row.reason, row.reward, row.duration_sec)
+                    if tuple(existing) != expected:
+                        raise DispatchError(
+                            f"Conflicting carried attempt for idx={row.idx}, attempt={row.attempt}: "
+                            f"existing={existing!r} != incoming={expected!r}"
+                        )
+                    continue
+
+                con.execute(
+                    """
+                    INSERT INTO attempts (
+                        idx, attempt, cell_id, status, reason, reward,
+                        started_at, finished_at, duration_sec, carried_from
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row.idx,
+                        row.attempt,
+                        row.cell_id,
+                        row.status,
+                        row.reason,
+                        row.reward,
+                        row.started_at,
+                        row.finished_at,
+                        row.duration_sec,
+                        row.carried_from or source_label,
+                    ),
+                )
+                inserted += 1
+        return inserted
+
     def insert_carried_attempt(self, row: AttemptRow, *, source_label: str) -> bool:
         """Insert a carried attempt idempotently, failing on conflicting content."""
-        with self._immediate_tx() as con:
-            existing = con.execute(
-                """
-                SELECT cell_id, status, reason, reward, duration_sec
-                FROM attempts
-                WHERE idx = ? AND attempt = ?
-                """,
-                (row.idx, row.attempt),
-            ).fetchone()
-            if existing is not None:
-                expected = (row.cell_id, row.status, row.reason, row.reward, row.duration_sec)
-                if tuple(existing) != expected:
-                    raise DispatchError(
-                        f"Conflicting carried attempt for idx={row.idx}, attempt={row.attempt}: "
-                        f"existing={existing!r} != incoming={expected!r}"
-                    )
-                return False
-
-            con.execute(
-                """
-                INSERT INTO attempts (
-                    idx, attempt, cell_id, status, reason, reward,
-                    started_at, finished_at, duration_sec, carried_from
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    row.idx,
-                    row.attempt,
-                    row.cell_id,
-                    row.status,
-                    row.reason,
-                    row.reward,
-                    row.started_at,
-                    row.finished_at,
-                    row.duration_sec,
-                    row.carried_from or source_label,
-                ),
-            )
-            return True
+        return self.insert_carried_attempts_batch([row], source_label=source_label) == 1
 
 
 def init_campaign_root(
@@ -392,137 +465,148 @@ def run_campaign(
     if max_workers < 1:
         raise ValueError("max_workers must be >= 1")
 
-    store, ledger = init_campaign_root(root, schedule=schedule, policy=policy)
+    with _campaign_root_lock(root):
+        store, ledger = init_campaign_root(root, schedule=schedule, policy=policy)
 
-    # Crash recovery: fence any orphaned in-flight ledger reservations and attempts.
-    ledger.fence_all_reserved(reason="crash_recovery")
-    store.fail_orphaned_started(reason="crash_recovery")
+        # Crash recovery: fence any orphaned in-flight ledger reservations and attempts.
+        # Safe because _campaign_root_lock guarantees single-writer ownership of root.
+        ledger.fence_all_reserved(reason="crash_recovery")
+        store.fail_orphaned_started(reason="crash_recovery")
 
-    existing_by_idx: dict[int, list[AttemptRow]] = {}
-    for row in store.list_attempts():
-        existing_by_idx.setdefault(row.idx, []).append(row)
+        existing_by_idx: dict[int, list[AttemptRow]] = {}
+        for row in store.list_attempts():
+            existing_by_idx.setdefault(row.idx, []).append(row)
 
-    worst_case = policy.pricing.worst_case_reservation_micro()
-    lock = threading.Lock()
-    stop_event = threading.Event()
-    stop_reason_box: list[StopReason] = ["completed"]
-    infra_streak_box = [0]
-    executed_box = [0]
+        worst_case = policy.pricing.worst_case_reservation_micro()
+        lock = threading.Lock()
+        stop_event = threading.Event()
+        stop_reason_box: list[StopReason] = ["completed"]
+        infra_streak_box = [0]
+        executed_box = [0]
 
-    def _set_stop(reason: StopReason) -> None:
-        with lock:
-            if stop_reason_box[0] == "completed":
-                stop_reason_box[0] = reason
-            stop_event.set()
-
-    def _run_one_cell(cell: CellSpec) -> None:
-        prior = existing_by_idx.get(cell.index, [])
-        if any(a.status == "scored" for a in prior):
-            return
-        next_attempt = len(prior) + 1
-        while next_attempt <= max_attempts and not stop_event.is_set():
-            snap = ledger.snapshot()
-            if (
-                snap.committed_micro + worst_case + policy.budget_guard_micro > policy.limit_micro
-                or snap.request_count >= policy.request_limit
-            ):
-                _set_stop("budget_guard")
-                return
-
-            cell_id = (
-                f"{schedule.seal_sha256[:8]}-idx{cell.index:04d}-"
-                f"{cell.harness}-r{cell.repetition}-a{next_attempt}"
-            )
-            store.mark_started(idx=cell.index, attempt=next_attempt, cell_id=cell_id)
-            cell_started = time.monotonic()
+        def _set_stop(reason: StopReason) -> None:
             with lock:
-                executed_box[0] += 1
+                if stop_reason_box[0] == "completed":
+                    stop_reason_box[0] = reason
+                stop_event.set()
 
-            try:
-                outcome = runner.run_cell(
-                    cell=cell,
-                    attempt=next_attempt,
-                    cell_id=cell_id,
-                    ledger=ledger,
+        def _run_one_cell(cell: CellSpec) -> None:
+            prior = existing_by_idx.get(cell.index, [])
+            if any(a.status == "scored" for a in prior):
+                return
+            next_attempt = len(prior) + 1
+            while next_attempt <= max_attempts and not stop_event.is_set():
+                snap = ledger.snapshot()
+                if (
+                    snap.committed_micro + worst_case + policy.budget_guard_micro
+                    > policy.limit_micro
+                    or snap.request_count >= policy.request_limit
+                ):
+                    _set_stop("budget_guard")
+                    return
+
+                cell_id = (
+                    f"{schedule.seal_sha256[:8]}-idx{cell.index:04d}-"
+                    f"{cell.harness}-r{cell.repetition}-a{next_attempt}"
                 )
-            except BudgetExhaustedError:
-                store.mark_finished(
-                    idx=cell.index,
-                    attempt=next_attempt,
-                    outcome=CellRunOutcome(
+                store.mark_started(idx=cell.index, attempt=next_attempt, cell_id=cell_id)
+                cell_started = time.monotonic()
+                with lock:
+                    executed_box[0] += 1
+
+                try:
+                    outcome = runner.run_cell(
+                        cell=cell,
+                        attempt=next_attempt,
+                        cell_id=cell_id,
+                        ledger=ledger,
+                    )
+                except BudgetExhaustedError:
+                    ledger.fence_cell_reserved(cell_id, reason="budget_guard")
+                    store.mark_finished(
+                        idx=cell.index,
+                        attempt=next_attempt,
+                        outcome=CellRunOutcome(
+                            status="infra_invalid",
+                            reward=None,
+                            duration_sec=round(time.monotonic() - cell_started, 3),
+                            reason="budget_guard",
+                        ),
+                    )
+                    _set_stop("budget_guard")
+                    return
+                except Exception as exc:
+                    ledger.fence_cell_reserved(
+                        cell_id, reason=f"runner_exception:{type(exc).__name__}"
+                    )
+                    outcome = CellRunOutcome(
                         status="infra_invalid",
                         reward=None,
                         duration_sec=round(time.monotonic() - cell_started, 3),
-                        reason="budget_guard",
-                    ),
-                )
-                _set_stop("budget_guard")
-                return
-            except Exception as exc:
-                outcome = CellRunOutcome(
-                    status="infra_invalid",
-                    reward=None,
-                    duration_sec=round(time.monotonic() - cell_started, 3),
-                    reason=f"runner_exception:{type(exc).__name__}",
-                )
+                        reason=f"runner_exception:{type(exc).__name__}",
+                    )
 
-            store.mark_finished(idx=cell.index, attempt=next_attempt, outcome=outcome)
-            with lock:
-                if outcome.status == "scored":
-                    infra_streak_box[0] = 0
-                    return
-                infra_streak_box[0] += 1
-                if infra_streak_box[0] >= infra_streak_limit:
-                    if stop_reason_box[0] == "completed":
-                        stop_reason_box[0] = "infra_streak"
-                    stop_event.set()
-                    return
-            next_attempt += 1
+                store.mark_finished(idx=cell.index, attempt=next_attempt, outcome=outcome)
+                with lock:
+                    if outcome.status == "scored":
+                        infra_streak_box[0] = 0
+                        return
+                    infra_streak_box[0] += 1
+                    if infra_streak_box[0] >= infra_streak_limit:
+                        if stop_reason_box[0] == "completed":
+                            stop_reason_box[0] = "infra_streak"
+                        stop_event.set()
+                        return
+                next_attempt += 1
 
-    if max_workers == 1:
-        for cell in schedule.cells:
-            if stop_event.is_set():
-                break
-            _run_one_cell(cell)
-    else:
-        pending_cells = [
-            cell
-            for cell in schedule.cells
-            if not any(a.status == "scored" for a in existing_by_idx.get(cell.index, []))
-        ]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-            active: set[concurrent.futures.Future[None]] = set()
-            cell_iter = iter(pending_cells)
-            while True:
-                while len(active) < max_workers and not stop_event.is_set():
-                    try:
-                        nxt = next(cell_iter)
-                    except StopIteration:
-                        break
-                    active.add(pool.submit(_run_one_cell, nxt))
-                if not active:
+        if max_workers == 1:
+            for cell in schedule.cells:
+                if stop_event.is_set():
                     break
-                done, active = concurrent.futures.wait(
-                    active, return_when=concurrent.futures.FIRST_COMPLETED
-                )
-                for fut in done:
-                    fut.result()
+                _run_one_cell(cell)
+        else:
+            pending_cells = [
+                cell
+                for cell in schedule.cells
+                if not any(a.status == "scored" for a in existing_by_idx.get(cell.index, []))
+            ]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                active: set[concurrent.futures.Future[None]] = set()
+                cell_iter = iter(pending_cells)
+                while True:
+                    while len(active) < max_workers and not stop_event.is_set():
+                        try:
+                            nxt = next(cell_iter)
+                        except StopIteration:
+                            break
+                        active.add(pool.submit(_run_one_cell, nxt))
+                    if not active:
+                        break
+                    done, active = concurrent.futures.wait(
+                        active, return_when=concurrent.futures.FIRST_COMPLETED
+                    )
+                    for fut in done:
+                        fut.result()
 
-    stop_reason = stop_reason_box[0]
-    store.set_stop_reason(stop_reason)
-    matches, mismatches = ledger.reconcile_all()
-    all_rows = store.list_attempts()
-    scored_cells = len({r.idx for r in all_rows if r.status == "scored"})
-    infra_invalid = sum(1 for r in all_rows if r.status == "infra_invalid")
-    return DispatchResult(
-        stop_reason=stop_reason,
-        scored_cells=scored_cells,
-        total_cells=len(schedule.cells),
-        attempts_executed=executed_box[0],
-        infra_invalid_count=infra_invalid,
-        reconciled_match=matches,
-        reconciled_mismatch=mismatches,
-    )
+        matches, mismatches = ledger.reconcile_all()
+        all_rows = store.list_attempts()
+        scored_cells = len({r.idx for r in all_rows if r.status == "scored"})
+        infra_invalid = sum(1 for r in all_rows if r.status == "infra_invalid")
+        stop_reason = stop_reason_box[0]
+        if stop_reason == "completed" and scored_cells < len(schedule.cells):
+            stop_reason = "incomplete"
+        store.set_stop_reason(stop_reason)
+        store.checkpoint()
+        ledger.checkpoint()
+        return DispatchResult(
+            stop_reason=stop_reason,
+            scored_cells=scored_cells,
+            total_cells=len(schedule.cells),
+            attempts_executed=executed_box[0],
+            infra_invalid_count=infra_invalid,
+            reconciled_match=matches,
+            reconciled_mismatch=mismatches,
+        )
 
 
 def carry_campaign(
@@ -555,14 +639,13 @@ def carry_campaign(
     src_attempts = AttemptStore.read_attempts_readonly(
         source_root / "dispatch.sqlite", source_schedule
     )
-    dst_store, dst_ledger = init_campaign_root(dest_root, schedule=dest_schedule, policy=policy)
 
     cell_by_idx = {c.index: c for c in dest_schedule.cells}
     attempts_by_idx: dict[int, list[AttemptRow]] = {}
     for row in src_attempts:
         attempts_by_idx.setdefault(row.idx, []).append(row)
 
-    carried_scored = 0
+    winners: list[AttemptRow] = []
     requeued_invalidated = 0
     requeued_unscored = 0
 
@@ -578,11 +661,21 @@ def carry_campaign(
         ):
             requeued_invalidated += 1
             continue
-        dst_store.insert_carried_attempt(winner, source_label=source_root.name)
-        carried_scored += 1
+        winners.append(winner)
 
-    # Carry ALL spend and orphaned reservations strictly read-only from source_root.
-    copied_ledger_rows = dst_ledger.carry_spend_from_path(source_root / "budget.sqlite")
+    with _campaign_root_lock(dest_root):
+        dst_store, dst_ledger = init_campaign_root(dest_root, schedule=dest_schedule, policy=policy)
+
+        # Fail-closed ordering: carry ALL ledger spend FIRST. If budget or policy checks
+        # reject the carry, destination dispatch.sqlite stays untouched with zero carried
+        # scored cells so subsequent runs can never leak budget headroom.
+        copied_ledger_rows = dst_ledger.carry_spend_from_path(source_root / "budget.sqlite")
+
+        # Atomically insert carried scored attempts in a single SQLite transaction.
+        dst_store.insert_carried_attempts_batch(winners, source_label=source_root.name)
+        carried_scored = len(winners)
+        dst_store.checkpoint()
+        dst_ledger.checkpoint()
 
     report = CarryReport(
         source_root=source_root.name,
@@ -694,5 +787,8 @@ def collect_failure_inclusive_records(
                 )
             )
 
-    records.sort(key=lambda r: (r.schedule_index, r.root, r.attempt, r.cell_id))
+    root_order = {r.name: i for i, r in enumerate(roots)}
+    records.sort(
+        key=lambda r: (r.schedule_index, root_order.get(r.root, len(roots)), r.attempt, r.cell_id)
+    )
     return records

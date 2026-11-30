@@ -3,6 +3,7 @@
 from .engine import (
     AttemptRow,
     AttemptStore,
+    CampaignLockError,
     CarryReport,
     CellRunner,
     CellRunOutcome,
@@ -19,6 +20,7 @@ from .engine import (
 __all__ = [
     "AttemptRow",
     "AttemptStore",
+    "CampaignLockError",
     "CarryReport",
     "CellRunOutcome",
     "CellRunner",
