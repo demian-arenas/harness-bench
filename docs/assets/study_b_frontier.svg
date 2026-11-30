@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" role="img" aria-label="Pass rate versus USD per pass exploratory scatter">
+<rect width="100%" height="100%" fill="#0f172a" rx="10"/>
+<text x="68" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">Study B (N=3, 714 cells): Pass Rate vs. Failure-Inclusive USD/Pass (Log Scale)</text>
+<text x="68" y="47" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Exploratory N=3 point estimates (pass-rate differences are not statistically separated; cost spreads are large).</text>
+<line x1="68" y1="378.0" x2="728" y2="378.0" stroke="#1e293b" stroke-width="1"/>
+<text x="58" y="382.0" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">20%</text>
+<line x1="68" y1="298.0" x2="728" y2="298.0" stroke="#1e293b" stroke-width="1"/>
+<text x="58" y="302.0" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">30%</text>
+<line x1="68" y1="218.0" x2="728" y2="218.0" stroke="#1e293b" stroke-width="1"/>
+<text x="58" y="222.0" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">40%</text>
+<line x1="68" y1="138.0" x2="728" y2="138.0" stroke="#1e293b" stroke-width="1"/>
+<text x="58" y="142.0" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">50%</text>
+<line x1="68" y1="58.0" x2="728" y2="58.0" stroke="#1e293b" stroke-width="1"/>
+<text x="58" y="62.0" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">60%</text>
+<line x1="68.0" y1="58" x2="68.0" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="68.0" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$0.25</text>
+<line x1="162.1" y1="58" x2="162.1" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="162.1" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$0.35</text>
+<line x1="261.7" y1="58" x2="261.7" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="261.7" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$0.50</text>
+<line x1="375.1" y1="58" x2="375.1" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="375.1" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$0.75</text>
+<line x1="455.5" y1="58" x2="455.5" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="455.5" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$1.00</text>
+<line x1="568.8" y1="58" x2="568.8" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="568.8" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$1.50</text>
+<line x1="649.2" y1="58" x2="649.2" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="649.2" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$2.00</text>
+<line x1="711.6" y1="58" x2="711.6" y2="378" stroke="#1e293b" stroke-width="1"/>
+<text x="711.6" y="398" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">$2.50</text>
+<line x1="68" y1="378" x2="728" y2="378" stroke="#475569" stroke-width="1.5"/>
+<line x1="68" y1="58" x2="68" y2="378" stroke="#475569" stroke-width="1.5"/>
+<text x="398.0" y="424" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Failure-inclusive USD per pass (log scale, lower is cheaper)</text>
+<text x="20" y="218.0" transform="rotate(-90 20 218.0)" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Pass Rate (%)</text>
+<circle cx="289.4" cy="145.8" r="6.5" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="289.4" y1="145.8" x2="303.4" y2="124.8" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="307.4" y="127.8" text-anchor="start" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">omp-practical (49%, $0.55)</text>
+<circle cx="179.3" cy="161.5" r="6.5" fill="#2dd4bf" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="179.3" y1="161.5" x2="79.3" y2="110.5" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="83.3" y="113.5" text-anchor="start" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">droid-factory-config (47%, $0.37)</text>
+<circle cx="244.7" cy="177.2" r="6.5" fill="#fbbf24" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="244.7" y1="177.2" x2="258.7" y2="178.2" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="262.7" y="181.2" text-anchor="start" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">t3-droid (45%, $0.47)</text>
+<circle cx="134.2" cy="192.9" r="6.5" fill="#f87171" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="134.2" y1="192.9" x2="120.2" y2="271.9" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="124.2" y="274.9" text-anchor="start" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">t3-codex (43%, $0.32)</text>
+<circle cx="186.4" cy="200.7" r="6.5" fill="#a78bfa" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="186.4" y1="200.7" x2="206.4" y2="203.7" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="210.4" y="206.7" text-anchor="start" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">droid (42%, $0.38)</text>
+<circle cx="208.5" cy="208.6" r="6.5" fill="#34d399" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="208.5" y1="208.6" x2="220.5" y2="229.6" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="224.5" y="232.6" text-anchor="start" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">t3-claude (41%, $0.41)</text>
+<circle cx="665.6" cy="294.9" r="6.5" fill="#94a3b8" stroke="#f8fafc" stroke-width="1.5"/>
+<line x1="665.6" y1="294.9" x2="655.6" y2="279.9" stroke="#475569" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="651.6" y="282.9" text-anchor="end" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="11">claude-ng-sdlc (30%, $2.12)</text>
+</svg>

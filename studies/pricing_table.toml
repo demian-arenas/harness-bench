@@ -1,0 +1,30 @@
+# Explicit API-equivalent pricing table used for micro-USD cost accounting
+# across Study A (10-repetition confirmation) and Study B (7-harness sweep).
+#
+# All rates are expressed in micro-USD per token
+# (1 micro-USD/token = $1.00 per 1,000,000 tokens).
+
+[rate_card]
+name = "gpt-6.1-terra-api-equivalent-2026-11"
+basis = "api-rate-equivalent"
+currency = "USD"
+effective_date = "2026-11-09"
+rounding = "ROUND_CEILING_MICRO_USD"
+model = "gpt-6.1-terra"
+reasoning_effort = "high"
+
+[rates_micro_per_token]
+input = "1"
+cache_read = "0.05"
+cache_write = "1.25"
+output = "5"
+
+[long_context]
+input_tokens_over = 272000
+input_multiplier = "2"
+output_multiplier = "1.5"
+
+[bounds]
+max_input_tokens = 1050000
+max_output_tokens = 128000
+worst_case_reservation_micro = 3585000
