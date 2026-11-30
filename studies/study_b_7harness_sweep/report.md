@@ -19,7 +19,20 @@
 | `claude-ng-sdlc` | 31/102 (30.4%) | 119 | 65.74 | 0.552 | 2.12 | 25.8 | 7.5 | 87.9% | 338.6 |
 | **All** | **304/714 (42.6%)** | **846** | **180.57** | **0.213** | **0.59** | **149.0** | **6.2** | **93.5%** | **1251.9** |
 
-## Paired Per-Task Inference (Sign-Flip Permutation + Holm + 95% Bootstrap CI)
+## Pass-Rate Stratification by Grader Type
+
+| Harness | `verifier` (20 tasks) | `llm-judged` (14 tasks) |
+|---|---:|---:|
+| `omp-practical` | 27/60 (45.0%) | 23/42 (54.8%) |
+| `droid-factory-config` | 28/60 (46.7%) | 20/42 (47.6%) |
+| `t3-droid` | 28/60 (46.7%) | 18/42 (42.9%) |
+| `t3-codex` | 23/60 (38.3%) | 21/42 (50.0%) |
+| `droid` | 28/60 (46.7%) | 15/42 (35.7%) |
+| `t3-claude` | 23/60 (38.3%) | 19/42 (45.2%) |
+| `claude-ng-sdlc` | 23/60 (38.3%) | 8/42 (19.0%) |
+| **All** | **180/420 (42.9%)** | **124/294 (42.2%)** |
+
+## Paired Per-Task Inference (Sign-Flip Permutation + Holm p + Unadjusted 95% Bootstrap CI)
 
 | Comparison (`A - B`) | Pass rate (pp, 95% CI, Holm p) | USD/attempt (95% CI, Holm p) | Min/attempt (95% CI, Holm p) | Cache read (pp, Holm p) | MDE (80%) |
 |---|---|---|---|---|---:|
@@ -30,4 +43,4 @@
 | `t3-claude - droid` | -1.0 [-16.7, 13.7], p=1.00 | +0.010 [-0.005, 0.025], p=0.27 | +0.39 [-0.77, 1.62], p=1.00 | +0.6, p=0.98 | 28.4 pp |
 | `claude-ng-sdlc - droid` | -11.8 [-20.6, -2.9], p=0.15 | +0.429 [0.269, 0.617], p<0.001 | +2.65 [0.75, 4.84], p=0.05 | -5.4, p<0.001 | 17.0 pp |
 
-*Note:* Aggregate `Cache` above is token-weighted; paired `Cache read (pp)` averages per-attempt cache-read ratios within each task so small-token and large-token tasks carry equal weight in paired inference. `MDE (80%)` is the two-sided Student-$t$ minimum detectable pass-rate difference at 80% power (`df = n_tasks - 1`, family-adjusted alpha).
+*Note:* 95% bootstrap confidence intervals are unadjusted marginal intervals; `Holm p` applies Holm-Bonferroni correction across the family of comparisons. Aggregate `Cache` above is token-weighted; paired `Cache read (pp)` averages per-attempt cache-read ratios within each task (excluding zero-token tasks) so small-token and large-token tasks carry equal weight in paired inference. `MDE (80%)` is the two-sided Student-$t$ minimum detectable pass-rate difference at 80% power (`df = n_tasks - 1`, family-adjusted alpha).

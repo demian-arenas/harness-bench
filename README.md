@@ -4,25 +4,31 @@
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-A reproducible coding-agent harness evaluation control plane and paired statistical analysis of **1,725 scored runs** across **34 public software-engineering tasks** on a fixed model (**GPT-6.1 Terra**, `reasoning effort: high`).
+An evaluation accounting, scheduling, and paired-statistics kernel for coding-agent benchmarks, paired with a sanitized **1,725-cell empirical study** across **34 public software-engineering tasks** on a fixed model (**GPT-6.1 Terra**, `reasoning effort: high`).
 
 ## Key Finding — Small-N Point Estimates vs. 10-Repetition Confirmation
 
 In an exploratory 3-repetition sweep ([Study B](studies/study_b_7harness_sweep/report.md), 714 scored cells across 7 harnesses), point estimates put custom harness wrappers **+3 to +5 percentage points** ahead of stock tooling (`droid-factory-config` 47.1%, `t3-droid` 45.1% vs. stock `droid` 42.2%)—even though Holm-adjusted tests already showed `p_holm = 1.00` with ±10 pp confidence intervals.
 
-Running an independent **10-repetition paired confirmation** ([Study A](studies/study_a_10rep_confirmation/report.md), 1,011 scored cells across 3 harnesses, 34 tasks; 20 with varying pass rates, 8 always-0%, 6 always-100%) reversed the point estimates and established:
+Running an independent **10-repetition paired confirmation** ([Study A](studies/study_a_10rep_confirmation/report.md), 1,011 scored cells across 3 harnesses, 34 tasks; 20 with varying pass rates, 8 always-0%, 6 always-100%; 20 deterministic-verifier tasks and 14 LLM-judged SWE-Atlas tasks) reversed the point estimates and established:
 
-- **No statistically significant pass-rate gain:** None of the three pairs survives Holm-Bonferroni correction (`p_holm >= 0.19`; 80%-power paired MDE is ~7.7–8.8 pp). For `t3-droid - droid`, the unadjusted 95% bootstrap CI (`[-9.1, -0.6] pp`, `p_holm = 0.19`) actually lies below zero, ruling out a meaningful win and pointing toward a slight regression.
-- **Clear cost and latency overhead:** Per-attempt cost rose **+11%** for `droid-factory-config` and **+30%** for `t3-droid` (`p_holm <= 0.02`), and wall-clock time rose **~0.5 min/attempt** (`p_holm <= 0.02`), even as aggregate prompt cache-read rates rose from `96.1%` to `96.7%`—because wrappers issued more turns and 15%–45% more total input tokens.
+- **No statistically significant pass-rate gain:** None of the three pairs survives Holm-Bonferroni correction (`p_holm >= 0.19`; 80%-power paired MDE is ~7.7–8.8 pp). The paired intervals rule out gains larger than **~1.2 pp** for `t3-droid` and **~2.9 pp** for `droid-factory-config` (Bonferroni-adjusted 95% Student-$t$ CIs `[-10.6, +1.2]` and `[-8.7, +2.9] pp`; unadjusted 95% bootstrap CI for `t3-droid - droid` is `[-9.1, -0.6] pp`, `p_holm = 0.19`). The directional ordering (`droid >= droid-factory-config >= t3-droid`) holds identically when restricted to the **20 deterministic-verifier tasks** (`51.5%`, `50.0%`, `48.0%`).
+- **Clear cost and latency overhead:** Per-attempt cost rose **+10.9%** for `droid-factory-config` and **+29.4%** for `t3-droid` (`p_holm <= 0.02`), and wall-clock time rose **~0.5 min/attempt** (`p_holm <= 0.02`), even as aggregate prompt cache-read rates rose from `96.1%` to `96.7%`—because wrappers issued more turns and 15%–45% more total input tokens.
 
 ## Provenance & Scope
 
-The 1,725-cell datasets under `studies/` were collected on **GPT-6.1 Terra** (`effort: high`) in an earlier evaluation program and exported here as sanitized cell-level CSVs (outcomes, durations, token counts, and API-equivalent micro-USD costs using [`studies/pricing_table.toml`](studies/pricing_table.toml); no raw prompts or transcripts). `harness-bench` is the open-source reimplementation of that control plane's core invariants:
+The 1,725-cell datasets under `studies/` were collected on **GPT-6.1 Terra** (`effort: high`) using an earlier private container-execution stack and exported here as sanitized cell-level CSVs (outcomes, durations, token counts, and API-equivalent micro-USD costs using [`studies/pricing_table.toml`](studies/pricing_table.toml) and [`studies/tasks.toml`](studies/tasks.toml); no raw prompts, transcripts, or container harness configs). Consequently, the committed CSVs preserve the original anonymized `cell_id` identifiers rather than IDs produced by this repository's dispatcher, and this repository does not bundle Docker agent harness runtimes.
 
-1. **Transactional SQLite budget ledger ([ADR-001](docs/decisions/ADR-001-fail-closed-budget-ledger.md)):** `BEGIN IMMEDIATE` pre-request reservation, 64-digit `Decimal` ceiling micro-USD settlement, fencing on truncated/malformed streams, and global spend carry across reseals.
-2. **Deterministic task-blocked scheduling & `carry` ([ADR-002](docs/decisions/ADR-002-carry-over-and-resealing.md)):** SHA-256 sealed schedules (`schedule_sha256` independent of `code_version`), bounded concurrent workers (`ThreadPoolExecutor`), retry & `infra_streak` guards, and idempotent mid-campaign carry.
-3. **Paired statistical inference ([ADR-003](docs/decisions/ADR-003-paired-statistics-and-failure-inclusive-metrics.md)):** Task-level pairing (`N=34`), exact/Monte Carlo sign-flip permutation, Holm-Bonferroni correction, task-level bootstrap 95% CIs, and Student-$t$ MDE cross-checked against `scipy.stats`.
-4. **Pluggable `CellRunner` seam:** Ships with both a deterministic offline fixture simulator (`fixtures/`) and a stdlib OpenAI-compatible HTTP adapter (`runners/openai_http.py`).
+`harness-bench` is a clean-room open-source kernel implementing the evaluation control-plane invariants and analysis pipeline:
+
+1. **Transactional SQLite budget ledger ([ADR-001](docs/decisions/ADR-001-fail-closed-budget-ledger.md)):** `BEGIN IMMEDIATE` pre-request reservation, 64-digit `Decimal` ceiling micro-USD settlement, fencing on truncated/malformed streams, and read-only global spend carry (including crash-fencing orphaned reservations) across reseals.
+2. **Deterministic task-blocked scheduling & `carry` ([ADR-002](docs/decisions/ADR-002-carry-over-and-resealing.md)):** SHA-256 sealed schedules (`schedule_sha256` independent of `code_version`), bounded concurrent workers (`ThreadPoolExecutor`), retry & `infra_streak` guards, and idempotent mid-campaign carry rejecting identical `seal_sha256` reuse.
+3. **Paired statistical inference ([ADR-003](docs/decisions/ADR-003-paired-statistics-and-failure-inclusive-metrics.md)):** Task-level pairing (`N=34`), exact/Monte Carlo sign-flip permutation, Holm-Bonferroni correction, task-level bootstrap 95% CIs, grader stratification (`verifier` vs. `llm-judged`), and Student-$t$ MDE cross-checked against `scipy.stats`.
+4. **Pluggable `CellRunner` seam & full CLI:** Ships with both a deterministic offline fixture simulator (`fixtures/`) and a stdlib OpenAI-compatible HTTP adapter (`runners/openai_http.py` with `.env` support), exposed via `harness-bench schedule | run | carry | collect | analyze | verify-studies | report | demo`.
+
+### How This Repository Was Built
+
+This public repository was extracted as a clean-room reimplementation of the accounting, carry-over, and paired-statistics components from the earlier private evaluation program so the methodology and 1,725-cell dataset could be shared without private infrastructure details or transcripts. Implementation was agent-assisted under direct human architectural specification, code review, adversarial audit, and deterministic test/artifact verification.
 
 ## Verify Offline in < 30 Seconds ($0, 0 API Keys)
 
@@ -105,15 +111,30 @@ All costs use explicit API-equivalent rates loaded from [`studies/pricing_table.
 ## CLI Commands
 
 ```bash
-# Seal a deterministic task-blocked schedule
+# 1. Seal a deterministic task-blocked schedule
 uv run harness-bench schedule --tasks t1,t2 --harnesses stock,config-v2 \
-  --repetitions 5 --seed 42 --output .runs/seal.json
+  --repetitions 5 --seed 42 --code-version v1 --output .runs/seal-v1.json
 
-# Analyze any sanitized cell CSV into JSON, Markdown, and SVG/HTML
+# 2. Execute a campaign root (offline fixture or live OpenAI-compatible HTTP via .env)
+uv run harness-bench run --seal .runs/seal-v1.json --root .runs/attempt1 \
+  --runner fixture --max-workers 4 --limit-usd 50 --guard-usd 5
+# Live API mode: --runner openai-http --dotenv .env
+
+# 3. Reseal after a fix and carry scored cells + all archived ledger spend
+uv run harness-bench schedule --tasks t1,t2 --harnesses stock,config-v2 \
+  --repetitions 5 --seed 42 --code-version v2 --output .runs/seal-v2.json
+uv run harness-bench carry --source-root .runs/attempt1 --dest-root .runs/final \
+  --dest-seal .runs/seal-v2.json --limit-usd 50 --guard-usd 5
+
+# 4. Export failure-inclusive cells.csv across chronological roots (read-only)
+uv run harness-bench collect --study-id my-study \
+  --roots .runs/attempt1,.runs/final --output .runs/cells.csv
+
+# 5. Analyze any sanitized cell CSV into JSON, Markdown, and SVG/HTML
 uv run harness-bench analyze --cells studies/study_a_10rep_confirmation/cells.csv \
   --output-dir .runs/study_a
 
-# Verify committed studies & SVGs byte-for-byte, render reports, or run demo
+# 6. Verify committed studies & SVGs byte-for-byte, render reports, or run demo
 uv run harness-bench verify-studies
 uv run harness-bench report --output-dir .runs/report
 uv run harness-bench demo --output-dir .runs/demo
@@ -122,8 +143,8 @@ uv run harness-bench demo --output-dir .runs/demo
 ## Documentation
 
 - [`docs/architecture.md`](docs/architecture.md) — Layer boundaries, SQLite schemas, concurrency model, and invariants.
-- [`docs/methodology.md`](docs/methodology.md) — Experimental design, statistical power, API-equivalent accounting, and threats to validity.
-- [`studies/README.md`](studies/README.md) — CSV schema, sanitization contract, deviations, rerun sensitivity, and the 34 public tasks.
+- [`docs/methodology.md`](docs/methodology.md) — Experimental design, statistical power, grader stratification, API-equivalent accounting, and threats to validity.
+- [`studies/README.md`](studies/README.md) & [`studies/tasks.toml`](studies/tasks.toml) — CSV schema, sanitization contract, deviations, rerun sensitivity, and the 34-task verifier/judge manifest.
 - Architecture Decision Records: [`ADR-001`](docs/decisions/ADR-001-fail-closed-budget-ledger.md), [`ADR-002`](docs/decisions/ADR-002-carry-over-and-resealing.md), [`ADR-003`](docs/decisions/ADR-003-paired-statistics-and-failure-inclusive-metrics.md).
 
 ## License
