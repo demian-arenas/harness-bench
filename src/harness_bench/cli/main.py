@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from harness_bench.dispatch import (
+    CellRunner,
     carry_campaign,
     collect_failure_inclusive_records,
     run_campaign,
@@ -24,7 +25,8 @@ from harness_bench.reporting import (
     render_study_report_md,
     render_summary_json,
 )
-from harness_bench.schedule import build_sealed_schedule
+from harness_bench.runners import OpenAIHttpConfig, OpenAIHttpRunner
+from harness_bench.schedule import SealedSchedule, build_sealed_schedule
 from harness_bench.stats import analyze_study, load_cells_csv, write_cells_csv
 
 MARKER_RE = re.compile(
@@ -33,11 +35,23 @@ MARKER_RE = re.compile(
 )
 
 
-def _load_default_pricing(studies_dir: Path) -> PricingTier:
+def _load_default_pricing(studies_dir: Path, pricing_toml: Path | None = None) -> PricingTier:
+    if pricing_toml is not None:
+        return PricingTier.from_toml(pricing_toml)
     toml_path = studies_dir / "pricing_table.toml"
     if toml_path.exists():
         return PricingTier.from_toml(toml_path)
     return PricingTier()
+
+
+def _policy_from_args(args: argparse.Namespace) -> BudgetPolicy:
+    pricing = _load_default_pricing(Path("studies"), getattr(args, "pricing_toml", None))
+    return BudgetPolicy(
+        limit_micro=round(float(args.limit_usd) * 1_000_000),
+        budget_guard_micro=round(float(args.guard_usd) * 1_000_000),
+        request_limit=int(args.request_limit),
+        pricing=pricing,
+    )
 
 
 def _update_readme_blocks(readme_path: Path, studies_dir: Path) -> int:
@@ -75,6 +89,85 @@ def _cmd_schedule(args: argparse.Namespace) -> int:
     )
     print(f"schedule_sha256={sealed.schedule_sha256}")
     print(f"seal_sha256={sealed.seal_sha256}")
+    return 0
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    schedule = SealedSchedule.load(args.seal)
+    policy = _policy_from_args(args)
+    runner: CellRunner
+    if args.runner == "fixture":
+        runner = DeterministicFixtureRunner()
+    elif args.runner == "openai-http":
+        cfg = OpenAIHttpConfig.from_env(dotenv_path=args.dotenv)
+        pass_marker: str | None = args.pass_marker
+        runner = OpenAIHttpRunner(
+            cfg,
+            grader=(
+                (lambda _cell, text: 1.0 if pass_marker in text else 0.0)
+                if pass_marker is not None
+                else (lambda _cell, text: 1.0 if text.strip() else 0.0)
+            ),
+        )
+    else:
+        raise ValueError(f"Unsupported runner: {args.runner!r}")
+
+    result = run_campaign(
+        args.root,
+        schedule=schedule,
+        policy=policy,
+        runner=runner,
+        infra_streak_limit=args.infra_streak_limit,
+        max_attempts=args.max_attempts,
+        max_workers=args.max_workers,
+    )
+    print(
+        f"Campaign {args.root} finished with stop_reason={result.stop_reason}: "
+        f"{result.scored_cells}/{result.total_cells} scored, "
+        f"{result.attempts_executed} attempts executed, "
+        f"{result.infra_invalid_count} infra_invalid, "
+        f"{result.reconciled_match} match / {result.reconciled_mismatch} mismatch."
+    )
+    return 0
+
+
+def _cmd_carry(args: argparse.Namespace) -> int:
+    dest_schedule = SealedSchedule.load(args.dest_seal)
+    policy = _policy_from_args(args)
+    report = carry_campaign(
+        source_root=args.source_root,
+        dest_root=args.dest_root,
+        dest_schedule=dest_schedule,
+        policy=policy,
+    )
+    print(
+        f"Carried {report.carried_scored} scored cells and {report.copied_ledger_rows} ledger rows "
+        f"from {report.source_root} -> {report.dest_root} "
+        f"({report.requeued_unscored} unscored, {report.requeued_invalidated} invalidated requeued)."
+    )
+    return 0
+
+
+def _cmd_collect(args: argparse.Namespace) -> int:
+    roots = [Path(p.strip()) for p in args.roots.split(",") if p.strip()]
+    pricing = _load_default_pricing(Path("studies"), args.pricing_toml)
+    policy = BudgetPolicy(
+        limit_micro=10**12,
+        budget_guard_micro=0,
+        request_limit=10**9,
+        pricing=pricing,
+    )
+    records = collect_failure_inclusive_records(
+        study_id=args.study_id,
+        roots=roots,
+        policy=policy,
+    )
+    write_cells_csv(args.output, records)
+    scored = sum(1 for r in records if r.is_final_scored)
+    print(
+        f"Collected {len(records)} attempt records ({scored} final scored) "
+        f"across {len(roots)} root(s) -> {args.output}"
+    )
     return 0
 
 
@@ -324,16 +417,28 @@ def _cmd_demo(args: argparse.Namespace) -> int:
             title="harness-bench — Empirical Studies (1,725 Scored Cells)",
         )
         print(
-            f"  Verified Study A ({summary_a.scored_cells} scored) & "
+            f"  Re-analyzed Study A ({summary_a.scored_cells} scored) & "
             f"Study B ({summary_b.scored_cells if summary_b else 0} scored) -> {studies_html}"
         )
     return 0
 
 
+def _add_budget_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--limit-usd", type=float, default=50.0, help="Campaign USD budget limit.")
+    parser.add_argument("--guard-usd", type=float, default=5.0, help="Pre-dispatch safety margin.")
+    parser.add_argument("--request-limit", type=int, default=10_000, help="Max API requests.")
+    parser.add_argument(
+        "--pricing-toml",
+        type=Path,
+        default=None,
+        help="Optional pricing_table.toml path (defaults to studies/pricing_table.toml).",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harness-bench",
-        description="Reproducible coding-agent harness evaluation control plane.",
+        description="Evaluation accounting, scheduling, and paired-statistics kernel for coding-agent benchmarks.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -345,10 +450,61 @@ def build_parser() -> argparse.ArgumentParser:
     p_sched.add_argument("--code-version", default="v1")
     p_sched.add_argument("--output", type=Path, required=True)
 
+    p_run = sub.add_parser("run", help="Execute a sealed schedule into a campaign root.")
+    p_run.add_argument("--seal", type=Path, required=True, help="Path to frozen seal.json.")
+    p_run.add_argument("--root", type=Path, required=True, help="Campaign root directory.")
+    p_run.add_argument(
+        "--runner",
+        choices=("fixture", "openai-http"),
+        default="fixture",
+        help="Execution adapter ('fixture' offline or 'openai-http' live API).",
+    )
+    p_run.add_argument(
+        "--dotenv",
+        type=Path,
+        default=Path(".env"),
+        help="Optional .env file loaded for openai-http configuration.",
+    )
+    p_run.add_argument(
+        "--pass-marker",
+        default=None,
+        help="Optional substring graded as reward=1.0 for openai-http (default: non-empty response).",
+    )
+    p_run.add_argument("--max-workers", type=int, default=1)
+    p_run.add_argument("--max-attempts", type=int, default=2)
+    p_run.add_argument("--infra-streak-limit", type=int, default=3)
+    _add_budget_args(p_run)
+
+    p_carry = sub.add_parser(
+        "carry",
+        help="Carry scored cells and all archived ledger spend into a resealed campaign root.",
+    )
+    p_carry.add_argument("--source-root", type=Path, required=True)
+    p_carry.add_argument("--dest-root", type=Path, required=True)
+    p_carry.add_argument("--dest-seal", type=Path, required=True)
+    _add_budget_args(p_carry)
+
+    p_collect = sub.add_parser(
+        "collect",
+        help="Export failure-inclusive cells.csv across chronological campaign roots (read-only).",
+    )
+    p_collect.add_argument("--study-id", required=True)
+    p_collect.add_argument(
+        "--roots",
+        required=True,
+        help="Comma-separated chronological campaign root paths.",
+    )
+    p_collect.add_argument("--output", type=Path, required=True)
+    p_collect.add_argument("--pricing-toml", type=Path, default=None)
+
     p_analyze = sub.add_parser("analyze", help="Analyze a cell-level CSV and emit reports/charts.")
     p_analyze.add_argument("--cells", type=Path, required=True)
     p_analyze.add_argument("--study-id", default=None)
-    p_analyze.add_argument("--baseline", default=None)
+    p_analyze.add_argument(
+        "--baseline",
+        default=None,
+        help="Baseline harness label (required when analyzing > 4 harnesses).",
+    )
     p_analyze.add_argument("--output-dir", type=Path, required=True)
 
     p_verify = sub.add_parser(
@@ -376,7 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_demo = sub.add_parser(
         "demo",
-        help="Run the offline zero-cost fixture campaign and verify committed studies.",
+        help="Run the offline zero-cost fixture campaign and re-analyze committed studies.",
     )
     p_demo.add_argument("--output-dir", type=Path, default=Path(".runs/demo"))
     return parser
@@ -387,6 +543,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "schedule":
         return _cmd_schedule(args)
+    if args.command == "run":
+        return _cmd_run(args)
+    if args.command == "carry":
+        return _cmd_carry(args)
+    if args.command == "collect":
+        return _cmd_collect(args)
     if args.command == "analyze":
         return _cmd_analyze(args)
     if args.command == "verify-studies":

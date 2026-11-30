@@ -1,0 +1,228 @@
+# Public task manifest for the 34-task evaluation suite used in Studies A and B.
+#
+# Grader taxonomy:
+#   - verifier: deterministic automated test/check suite inside the task container (20 tasks)
+#   - llm-judged: rubric-graded by an LLM judge (14 SWE-Atlas tasks)
+#
+# Study judge metadata:
+#   - Study A used a uniform Sonnet 5.5 (medium) judge across all 14 SWE-Atlas tasks.
+#   - Study B migrated SWE-Atlas grading mid-sweep from an earlier Opus API judge to
+#     Sonnet 5.5 (medium), contributing to the 101 superseded reruns documented in
+#     docs/methodology.md.
+
+[manifest]
+n_tasks = 34
+n_verifier = 20
+n_llm_judged = 14
+study_a_judge = "claude-sonnet-5-5-medium"
+study_b_judge = "opus-api -> claude-sonnet-5-5-medium"
+
+# --- SWE-rebench (8 tasks, deterministic verifier) ---
+
+[[tasks]]
+id = "apache-pulsar-25865"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "arcadedata-arcadedb-4455"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "better-auth-better-auth-10070"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "ludo-technologies-pyscn-548"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "microsoft-typescript-go-4062"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "oxc-project-oxc-22623"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "raullenchai-rapid-mlx-426"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+[[tasks]]
+id = "soju06-codex-lb-744"
+suite = "swe-rebench"
+grader = "verifier"
+category = "bugfix"
+
+# --- Terminal-Bench / Harbor (12 tasks, deterministic verifier) ---
+
+[[tasks]]
+id = "bun-sourcemap-leak"
+suite = "terminal-bench"
+grader = "verifier"
+category = "systems"
+
+[[tasks]]
+id = "cargo-flight-dispatch"
+suite = "terminal-bench"
+grader = "verifier"
+category = "systems"
+
+[[tasks]]
+id = "freecad-spring-clip"
+suite = "terminal-bench"
+grader = "verifier"
+category = "cad-scripting"
+
+[[tasks]]
+id = "gsea-proteomics"
+suite = "terminal-bench"
+grader = "verifier"
+category = "scientific"
+
+[[tasks]]
+id = "heat-pump-warranty"
+suite = "terminal-bench"
+grader = "verifier"
+category = "data-engineering"
+
+[[tasks]]
+id = "music-harmony"
+suite = "terminal-bench"
+grader = "verifier"
+category = "algorithms"
+
+[[tasks]]
+id = "mvcc-lsm-compaction"
+suite = "terminal-bench"
+grader = "verifier"
+category = "systems"
+
+[[tasks]]
+id = "risk-scorer-replay"
+suite = "terminal-bench"
+grader = "verifier"
+category = "data-engineering"
+
+[[tasks]]
+id = "sglang-qwen-burst"
+suite = "terminal-bench"
+grader = "verifier"
+category = "ml-systems"
+
+[[tasks]]
+id = "sound-change-cascade"
+suite = "terminal-bench"
+grader = "verifier"
+category = "algorithms"
+
+[[tasks]]
+id = "uefi-bootkit"
+suite = "terminal-bench"
+grader = "verifier"
+category = "security"
+
+[[tasks]]
+id = "vf2-speedup-networkx"
+suite = "terminal-bench"
+grader = "verifier"
+category = "algorithms"
+
+# --- SWE-Atlas (14 tasks, LLM rubric-judged) ---
+
+[[tasks]]
+id = "qna-grafana-grafana"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "qna"
+
+[[tasks]]
+id = "qna-kovidgoyal-kitty"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "qna"
+
+[[tasks]]
+id = "qna-minio-minio"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "qna"
+
+[[tasks]]
+id = "qna-paperless-ngx-paperless-ngx"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "qna"
+
+[[tasks]]
+id = "rf-automattic-wp-calypso"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "refactor"
+
+[[tasks]]
+id = "rf-grafana-k6"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "refactor"
+
+[[tasks]]
+id = "rf-mariadb-server"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "refactor"
+
+[[tasks]]
+id = "rf-netdata-netdata"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "refactor"
+
+[[tasks]]
+id = "rf-secdev-scapy"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "refactor"
+
+[[tasks]]
+id = "tw-grafana-grafana"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "test-writing"
+
+[[tasks]]
+id = "tw-kovidgoyal-kitty"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "test-writing"
+
+[[tasks]]
+id = "tw-minio-minio"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "test-writing"
+
+[[tasks]]
+id = "tw-secdev-scapy"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "test-writing"
+
+[[tasks]]
+id = "tw-trufflesecurity-trufflehog"
+suite = "swe-atlas"
+grader = "llm-judged"
+category = "test-writing"

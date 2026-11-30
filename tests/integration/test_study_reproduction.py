@@ -5,9 +5,12 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import pytest
+
 from harness_bench.cli.main import main as cli_main
-from harness_bench.domain import PricingTier
-from harness_bench.reporting import analyze_committed_study
+from harness_bench.domain import CellAttemptRecord, PricingTier
+from harness_bench.reporting import analyze_committed_study, render_cost_decomposition_svg
+from harness_bench.stats import analyze_study, load_task_graders
 
 ROOT = Path(__file__).resolve().parents[2]
 STUDIES_DIR = ROOT / "studies"
@@ -43,6 +46,16 @@ def test_study_a_reproduces_primary_findings() -> None:
         assert pw.usd_per_attempt.p_holm is not None and pw.usd_per_attempt.p_holm <= 0.03
         assert pw.usd_per_attempt.mean_diff > 0.0
         assert 7.0 < pw.pass_rate_mde_pp_80pct < 9.5
+
+    # Verify grader stratification from studies/tasks.toml (20 verifier, 14 llm-judged)
+    graders = load_task_graders(STUDIES_DIR / "tasks.toml")
+    assert len(graders) == 34
+    by_group = {g.group: g for g in s.stratified_by_grader}
+    assert by_group["verifier"].n_tasks == 20
+    assert by_group["llm-judged"].n_tasks == 14
+    v_rates = {h.harness: h.pass_rate for h in by_group["verifier"].harnesses}
+    assert v_rates["droid"] > v_rates["droid-factory-config"] > v_rates["t3-droid"]
+    assert s.usd_per_scored_cell > 0.0
 
 
 def test_study_b_reproduces_primary_findings() -> None:
@@ -90,3 +103,160 @@ def test_cli_verify_studies_report_and_demo_offline(tmp_path: Path) -> None:
     # Ensure dynamic chart labels reflect the demo fixture, never hardcoded Study A copy
     assert "Offline Fixture Demo" in demo_html
     assert "Study A (N=10" not in demo_html
+
+
+def test_cli_schedule_run_carry_collect_analyze_lifecycle(tmp_path: Path) -> None:
+    seal_v1 = tmp_path / "seal-v1.json"
+    seal_v2 = tmp_path / "seal-v2.json"
+    root1 = tmp_path / "root1"
+    root2 = tmp_path / "root2"
+    csv_out = tmp_path / "cells.csv"
+    analysis_out = tmp_path / "analysis"
+
+    assert (
+        cli_main(
+            [
+                "schedule",
+                "--tasks",
+                "t1,t2,t3",
+                "--harnesses",
+                "stock,config-v2",
+                "--repetitions",
+                "2",
+                "--seed",
+                "42",
+                "--code-version",
+                "v1",
+                "--output",
+                str(seal_v1),
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli_main(
+            [
+                "run",
+                "--seal",
+                str(seal_v1),
+                "--root",
+                str(root1),
+                "--runner",
+                "fixture",
+                "--max-workers",
+                "2",
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli_main(
+            [
+                "schedule",
+                "--tasks",
+                "t1,t2,t3",
+                "--harnesses",
+                "stock,config-v2",
+                "--repetitions",
+                "2",
+                "--seed",
+                "42",
+                "--code-version",
+                "v2",
+                "--output",
+                str(seal_v2),
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli_main(
+            [
+                "carry",
+                "--source-root",
+                str(root1),
+                "--dest-root",
+                str(root2),
+                "--dest-seal",
+                str(seal_v2),
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli_main(
+            [
+                "collect",
+                "--study-id",
+                "cli-lifecycle",
+                "--roots",
+                f"{root1},{root2}",
+                "--output",
+                str(csv_out),
+            ]
+        )
+        == 0
+    )
+    assert (
+        cli_main(
+            [
+                "analyze",
+                "--cells",
+                str(csv_out),
+                "--output-dir",
+                str(analysis_out),
+            ]
+        )
+        == 0
+    )
+    assert (analysis_out / "summary.json").exists()
+    assert (analysis_out / "report.html").exists()
+
+
+def test_zero_settled_cost_svg_and_cache_zero_token_exclusion() -> None:
+    def _rec(task: str, harness: str, in_tok: int, cache_tok: int) -> CellAttemptRecord:
+        return CellAttemptRecord(
+            study_id="edge",
+            root="r1",
+            cell_id=f"{task}-{harness}",
+            schedule_index=0,
+            task_id=task,
+            harness=harness,
+            repetition=1,
+            attempt=1,
+            status="scored",
+            is_final_scored=True,
+            reward=1.0,
+            duration_sec=10.0,
+            requests_settled=0,
+            requests_fenced=0,
+            reconciled_match=0,
+            reconciled_mismatch=0,
+            input_uncached_tokens=in_tok - cache_tok,
+            cache_read_tokens=cache_tok,
+            cache_write_tokens=0,
+            output_tokens=0,
+            settled_cost_micro=0,
+            fenced_reserved_micro=0,
+            reason="completed",
+        )
+
+    records = [
+        _rec("t1", "a", 1000, 900),
+        _rec("t1", "b", 1000, 800),
+        _rec("t2", "a", 0, 0),  # zero-token task must be excluded from paired cache_read_pp
+        _rec("t2", "b", 1000, 800),
+    ]
+    summary = analyze_study(records)
+    assert len(summary.pairwise) == 1
+    assert summary.pairwise[0].cache_read_pp.n_tasks == 1
+    assert abs(summary.pairwise[0].cache_read_pp.mean_diff - (-10.0)) < 1e-9
+
+    svg = render_cost_decomposition_svg(summary, title="Zero Cost Edge")
+    root_el = ET.fromstring(svg)
+    assert root_el.tag.endswith("svg")
+
+    # > 4 harnesses without explicit baseline/pairs must raise ValueError.
+    many = [_rec("t1", f"h{i}", 100, 50) for i in range(5)]
+    with pytest.raises(ValueError, match="explicit --baseline or pairs"):
+        analyze_study(many)

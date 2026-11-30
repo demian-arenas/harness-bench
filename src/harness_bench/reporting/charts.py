@@ -84,11 +84,33 @@ def render_frontier_scatter_svg(study_b: StudySummary) -> str:
     friendly = FRIENDLY_STUDY_TITLES.get(
         study_b.study_id, f"{study_b.study_id} ({study_b.scored_cells:,} cells)"
     )
+    spread = max_cost / min_cost if min_cost > 0 else 1.0
+    if study_b.pairwise:
+        min_p = min(
+            (
+                pw.pass_rate_pp.p_holm
+                if pw.pass_rate_pp.p_holm is not None
+                else pw.pass_rate_pp.p_value
+            )
+            for pw in study_b.pairwise
+        )
+        p_note = (
+            f"no Holm-significant pass-rate diff (min p_holm={min_p:.2f})"
+            if min_p >= 0.05
+            else f"at least one Holm-significant pass-rate diff (min p_holm={min_p:.3f})"
+        )
+        subtitle = (
+            f"Point estimates across {len(points)} harnesses — {p_note}; "
+            f"{spread:.1f}x $/pass spread."
+        )
+    else:
+        subtitle = f"Point estimates across {len(points)} harnesses — {spread:.1f}x $/pass spread."
+
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Pass rate versus USD per pass exploratory scatter">',
         '<rect width="100%" height="100%" fill="#0f172a" rx="10"/>',
         f'<text x="{ml}" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">{_esc(f"{friendly}: Pass Rate vs. Failure-Inclusive USD/Pass (Log Scale)")}</text>',
-        f'<text x="{ml}" y="47" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">{_esc("Exploratory N=3 point estimates (pass-rate differences are not statistically separated; cost spreads are large).")}</text>',
+        f'<text x="{ml}" y="47" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">{_esc(subtitle)}</text>',
     ]
 
     for y_tick in _nice_ticks(min_y, max_y, count=7):
@@ -129,8 +151,8 @@ def render_frontier_scatter_svg(study_b: StudySummary) -> str:
         "droid-factory-config": (-96.0, -48.0, "start"),
         "t3-droid": (18.0, 4.0, "start"),
         "t3-codex": (-10.0, 82.0, "start"),
-        "droid": (24.0, 6.0, "start"),
-        "t3-claude": (16.0, 24.0, "start"),
+        "droid": (48.0, 2.0, "start"),
+        "t3-claude": (16.0, 28.0, "start"),
         "claude-ng-sdlc": (-14.0, -12.0, "end"),
     }
 
@@ -184,13 +206,13 @@ def render_n3_vs_n10_ci_svg(study_a: StudySummary, study_b: StudySummary | None 
     panel1_y = 60
     panel2_y = panel1_y + panel_h + 36
     footer_space = 38 if study_b is not None else 22
-    w = 760
+    w = 780
     h = panel2_y + panel_h + footer_space
 
     friendly = FRIENDLY_STUDY_TITLES.get(
         study_a.study_id, f"{study_a.study_id} ({study_a.scored_cells:,} cells)"
     )
-    title = f"{friendly}: Paired Per-Task 95% Bootstrap CIs (Holm-Corrected)"
+    title = f"{friendly}: Paired Per-Task 95% Bootstrap CIs (Unadjusted); Holm p-Values"
 
     # Derive panel subtitles strictly from the data (never hardcode empirical conclusions).
     if study_a.pairwise:
@@ -246,8 +268,8 @@ def render_n3_vs_n10_ci_svg(study_a: StudySummary, study_b: StudySummary | None 
     c_min = min(cost_vals) - 0.12 * c_span
     c_max = max(cost_vals) + 0.12 * c_span
 
-    left_label = 225
-    right_margin = 180
+    left_label = 248
+    right_margin = 185
     plot_w = w - left_label - right_margin
 
     def px(val: float) -> float:
@@ -361,7 +383,7 @@ def render_cost_decomposition_svg(summary: StudySummary, *, title: str) -> str:
     ml, mr = 185, 185
     pw = w - ml - mr
 
-    max_usd = max((r.settled_usd for r in rows), default=1.0) * 1.15
+    max_usd = max(max((r.settled_usd for r in rows), default=0.0) * 1.15, 1e-9)
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Failure-inclusive cost decomposition">',
@@ -425,6 +447,32 @@ def render_html_report(
             f"<section><h2>Exploratory Cost vs. Pass Rate</h2>{frontier_svg}</section>"
         )
 
+    if study_b is not None:
+        total_scored = study_a.scored_cells + study_b.scored_cells
+        total_settled = study_a.settled_usd + study_b.settled_usd
+        total_fenced = study_a.fenced_reserved_usd + study_b.fenced_reserved_usd
+        meta_text = (
+            "Deterministic offline report generated from sanitized cell-level study artifacts "
+            f"({study_a.study_id} + {study_b.study_id})."
+        )
+        cards_html = f"""    <div class="cards">
+      <div class="card"><div class="k">Total Scored Cells (A + B)</div><div class="v">{total_scored:,}</div><div class="sub">34 public tasks</div></div>
+      <div class="card"><div class="k">Study A (N=10, {study_a.scored_cells:,})</div><div class="v">{100.0 * study_a.pass_rate:.1f}%</div><div class="sub">${study_a.settled_usd:.2f} settled</div></div>
+      <div class="card"><div class="k">Study B (N=3, {study_b.scored_cells:,})</div><div class="v">{100.0 * study_b.pass_rate:.1f}%</div><div class="sub">${study_b.settled_usd:.2f} settled</div></div>
+      <div class="card"><div class="k">Combined Settled Spend</div><div class="v">${total_settled:.2f}</div><div class="sub">${total_fenced:.2f} fenced exposure</div></div>
+    </div>"""
+    else:
+        meta_text = (
+            "Deterministic offline report generated from sanitized cell-level study artifacts "
+            f"({study_a.study_id})."
+        )
+        cards_html = f"""    <div class="cards">
+      <div class="card"><div class="k">Scored Cells</div><div class="v">{study_a.scored_cells:,}</div></div>
+      <div class="card"><div class="k">Overall Pass Rate</div><div class="v">{100.0 * study_a.pass_rate:.1f}%</div></div>
+      <div class="card"><div class="k">Settled Spend (API-eq)</div><div class="v">${study_a.settled_usd:.2f}</div></div>
+      <div class="card"><div class="k">Fenced Exposure</div><div class="v">${study_a.fenced_reserved_usd:.2f}</div></div>
+    </div>"""
+
     html_doc = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -437,23 +485,19 @@ def render_html_report(
     h1 {{ font-size: 24px; margin-bottom: 6px; }}
     h2 {{ font-size: 18px; margin-top: 28px; color: #93c5fd; }}
     .meta {{ color: #94a3b8; font-size: 14px; margin-bottom: 24px; }}
-    .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px; }}
+    .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin-bottom: 24px; }}
     .card {{ background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 14px; }}
     .card .k {{ color: #94a3b8; font-size: 12px; }}
     .card .v {{ font-size: 20px; font-weight: 700; margin-top: 4px; font-family: ui-monospace, monospace; }}
+    .card .sub {{ color: #94a3b8; font-size: 12px; margin-top: 3px; font-family: ui-monospace, monospace; }}
     svg {{ max-width: 100%; height: auto; display: block; margin: 12px 0 20px; }}
   </style>
 </head>
 <body>
   <div class="wrap">
     <h1>{_esc(title)}</h1>
-    <div class="meta">Deterministic offline report generated from sanitized cell-level study artifacts ({_esc(study_a.study_id)}).</div>
-    <div class="cards">
-      <div class="card"><div class="k">Scored Cells</div><div class="v">{study_a.scored_cells:,}</div></div>
-      <div class="card"><div class="k">Overall Pass Rate</div><div class="v">{100.0 * study_a.pass_rate:.1f}%</div></div>
-      <div class="card"><div class="k">Settled Spend (API-eq)</div><div class="v">${study_a.settled_usd:.2f}</div></div>
-      <div class="card"><div class="k">Fenced Exposure</div><div class="v">${study_a.fenced_reserved_usd:.2f}</div></div>
-    </div>
+    <div class="meta">{_esc(meta_text)}</div>
+{cards_html}
     <section><h2>Paired Per-Task Confidence Intervals</h2>{ci_svg}</section>
     {frontier_section}
     <section><h2>Failure-Inclusive Spend Decomposition</h2>{decomp_svg}</section>

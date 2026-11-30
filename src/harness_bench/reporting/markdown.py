@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from harness_bench.stats import StudySummary, analyze_study, load_cells_csv
+from harness_bench.stats import (
+    StudySummary,
+    analyze_study,
+    load_cells_csv,
+    load_task_graders,
+)
 
 
 def _fmt_p(p: float | None) -> str:
@@ -74,6 +79,36 @@ def render_pairwise_table_md(summary: StudySummary) -> str:
     return "\n".join(lines)
 
 
+def render_stratified_table_md(summary: StudySummary) -> str:
+    """Render pass-rate stratification by grader type (deterministic verifier vs. LLM-judged)."""
+    if not summary.stratified_by_grader:
+        return ""
+    group_names = [g.group for g in summary.stratified_by_grader]
+    header = (
+        "| Harness | "
+        + " | ".join(f"`{g.group}` ({g.n_tasks} tasks)" for g in summary.stratified_by_grader)
+        + " |"
+    )
+    sep = "|---|" + "|".join("---:" for _ in group_names) + "|"
+    by_group = {g.group: {h.harness: h for h in g.harnesses} for g in summary.stratified_by_grader}
+    lines = [header, sep]
+    for h in summary.harnesses:
+        cells = []
+        for g in summary.stratified_by_grader:
+            gh = by_group[g.group].get(h.harness)
+            if gh is None:
+                cells.append("—")
+            else:
+                cells.append(f"{gh.passed_cells}/{gh.scored_cells} ({100.0 * gh.pass_rate:.1f}%)")
+        lines.append(f"| `{h.harness}` | " + " | ".join(cells) + " |")
+    totals = [
+        f"**{g.passed_cells}/{g.scored_cells} ({100.0 * g.pass_rate:.1f}%)**"
+        for g in summary.stratified_by_grader
+    ]
+    lines.append("| **All** | " + " | ".join(totals) + " |")
+    return "\n".join(lines)
+
+
 def render_study_report_md(summary: StudySummary, *, title: str) -> str:
     """Render a complete deterministic Markdown study report."""
     lines = [
@@ -90,14 +125,23 @@ def render_study_report_md(summary: StudySummary, *, title: str) -> str:
         render_harness_table_md(summary),
         "",
     ]
+    if summary.stratified_by_grader:
+        lines.extend(
+            [
+                "## Pass-Rate Stratification by Grader Type",
+                "",
+                render_stratified_table_md(summary),
+                "",
+            ]
+        )
     if summary.pairwise:
         lines.extend(
             [
-                "## Paired Per-Task Inference (Sign-Flip Permutation + Holm + 95% Bootstrap CI)",
+                "## Paired Per-Task Inference (Sign-Flip Permutation + Holm p + Unadjusted 95% Bootstrap CI)",
                 "",
                 render_pairwise_table_md(summary),
                 "",
-                "*Note:* Aggregate `Cache` above is token-weighted; paired `Cache read (pp)` averages per-attempt cache-read ratios within each task so small-token and large-token tasks carry equal weight in paired inference. `MDE (80%)` is the two-sided Student-$t$ minimum detectable pass-rate difference at 80% power (`df = n_tasks - 1`, family-adjusted alpha).",
+                "*Note:* 95% bootstrap confidence intervals are unadjusted marginal intervals; `Holm p` applies Holm-Bonferroni correction across the family of comparisons. Aggregate `Cache` above is token-weighted; paired `Cache read (pp)` averages per-attempt cache-read ratios within each task (excluding zero-token tasks) so small-token and large-token tasks carry equal weight in paired inference. `MDE (80%)` is the two-sided Student-$t$ minimum detectable pass-rate difference at 80% power (`df = n_tasks - 1`, family-adjusted alpha).",
                 "",
             ]
         )
@@ -132,7 +176,9 @@ def analyze_committed_study(studies_dir: Path, study_name: str) -> StudySummary:
     csv_path = studies_dir / study_name / "cells.csv"
     records = load_cells_csv(csv_path)
     _, pairs = STUDY_CONFIGS.get(study_name, (study_name, None))
-    return analyze_study(records, study_id=study_name, pairs=pairs)
+    tasks_toml = studies_dir / "tasks.toml"
+    task_graders = load_task_graders(tasks_toml) if tasks_toml.exists() else None
+    return analyze_study(records, study_id=study_name, pairs=pairs, task_graders=task_graders)
 
 
 def render_readme_blocks(studies_dir: Path) -> dict[str, str]:

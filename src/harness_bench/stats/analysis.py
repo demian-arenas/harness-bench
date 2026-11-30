@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import csv
 import statistics
+import tomllib
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -37,6 +38,7 @@ class HarnessSummary(BaseModel):
     pass_only_settled_usd: float
     fenced_reserved_usd: float
     usd_per_attempt: float
+    usd_per_scored_cell: float
     usd_per_pass: float | None
     pass_only_usd_per_pass: float | None
     cell_hours: float
@@ -48,6 +50,19 @@ class HarnessSummary(BaseModel):
     requests_fenced: int
     reconciled_match: int
     reconciled_mismatch: int
+
+
+class StratifiedGroupSummary(BaseModel):
+    """Stratified pass-rate breakdown for one grader subset (e.g., verifier vs. llm-judged)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    group: str
+    n_tasks: int
+    scored_cells: int
+    passed_cells: int
+    pass_rate: float
+    harnesses: tuple[HarnessSummary, ...]
 
 
 class PairwiseComparison(BaseModel):
@@ -85,6 +100,7 @@ class StudySummary(BaseModel):
     settled_usd: float
     fenced_reserved_usd: float
     usd_per_attempt: float
+    usd_per_scored_cell: float
     usd_per_pass: float | None
     cell_hours: float
     median_minutes: float
@@ -97,6 +113,16 @@ class StudySummary(BaseModel):
     reconciled_mismatch: int
     harnesses: tuple[HarnessSummary, ...]
     pairwise: tuple[PairwiseComparison, ...]
+    stratified_by_grader: tuple[StratifiedGroupSummary, ...] = ()
+
+
+def load_task_graders(path: Path) -> dict[str, str]:
+    """Load ``task_id -> grader`` mapping from a ``tasks.toml`` manifest."""
+    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    out: dict[str, str] = {}
+    for entry in raw.get("tasks", []):
+        out[str(entry["id"])] = str(entry["grader"])
+    return out
 
 
 def load_cells_csv(path: Path) -> list[CellAttemptRecord]:
@@ -236,6 +262,7 @@ def _summarize_group(label: str, records: Sequence[CellAttemptRecord]) -> Harnes
         pass_only_settled_usd=pass_only_usd,
         fenced_reserved_usd=fenced_usd,
         usd_per_attempt=settled_usd / total_attempts if total_attempts > 0 else 0.0,
+        usd_per_scored_cell=settled_usd / scored_n if scored_n > 0 else 0.0,
         usd_per_pass=settled_usd / passed_n if passed_n > 0 else None,
         pass_only_usd_per_pass=pass_only_usd / passed_n if passed_n > 0 else None,
         cell_hours=cell_hours,
@@ -252,19 +279,21 @@ def _summarize_group(label: str, records: Sequence[CellAttemptRecord]) -> Harnes
 
 def _per_task_metrics(
     records: Sequence[CellAttemptRecord],
-) -> dict[str, dict[str, float]]:
+) -> dict[str, dict[str, float | None]]:
     """Compute failure-inclusive per-task means for one harness.
 
     Note on cache_read_pp: computed as the unweighted mean across attempts with
     input tokens per task, so small-token tasks carry equal weight to
     compile-heavy tasks in paired inference (whereas the aggregate summary table
-    reports token-weighted cache read percentage).
+    reports token-weighted cache read percentage). Tasks with zero input tokens
+    across all attempts return ``None`` and are excluded from paired cache
+    differences rather than coerced to ``0.0``.
     """
     by_task: dict[str, list[CellAttemptRecord]] = defaultdict(list)
     for r in records:
         by_task[r.task_id].append(r)
 
-    out: dict[str, dict[str, float]] = {}
+    out: dict[str, dict[str, float | None]] = {}
     for task_id, task_rows in by_task.items():
         final_rows = [r for r in task_rows if r.is_final_scored]
         if not final_rows:
@@ -281,7 +310,9 @@ def _per_task_metrics(
             for r in task_rows
             if r.input_total_tokens > 0
         ]
-        cache_pct = sum(attempt_cache_pcts) / len(attempt_cache_pcts) if attempt_cache_pcts else 0.0
+        cache_pct: float | None = (
+            sum(attempt_cache_pcts) / len(attempt_cache_pcts) if attempt_cache_pcts else None
+        )
         out[task_id] = {
             "pass_pp": pass_pct,
             "usd_per_attempt": usd_per_att,
@@ -297,6 +328,7 @@ def analyze_study(
     study_id: str | None = None,
     pairs: Sequence[tuple[str, str]] | None = None,
     baseline: str | None = None,
+    task_graders: Mapping[str, str] | None = None,
     seed: int = 20261115,
     n_permutations: int = 20_000,
     n_bootstrap: int = 10_000,
@@ -325,7 +357,7 @@ def analyze_study(
     always_pass = sum(1 for rs in rewards_by_task.values() if rs and all(x == 1.0 for x in rs))
     varying_pass = len(rewards_by_task) - always_fail - always_pass
 
-    # Deterministic pair selection (never tied to a hardcoded harness name)
+    # Deterministic pair selection (never silently guesses an alphabetical baseline for >4 harnesses)
     if pairs is not None:
         pairs_list = list(pairs)
     else:
@@ -341,8 +373,10 @@ def analyze_study(
                 for j in range(i + 1, len(sorted_names))
             ]
         else:
-            ref = sorted_names[0]
-            pairs_list = [(h, ref) for h in sorted_names if h != ref]
+            raise ValueError(
+                f"Ambiguous pairwise baseline for {len(sorted_names)} harnesses "
+                f"({', '.join(sorted_names)}); pass explicit --baseline or pairs."
+            )
 
     task_metrics = {h: _per_task_metrics(rows) for h, rows in by_harness.items()}
 
@@ -370,13 +404,27 @@ def analyze_study(
         for metric_idx, metric_key in enumerate(
             ("pass_pp", "usd_per_attempt", "min_per_attempt", "cache_read_pp")
         ):
-            diffs = [
-                task_metrics[ha][t][metric_key] - task_metrics[hb][t][metric_key]
-                for t in shared_tasks
-            ]
+            diffs: list[float] = []
+            for t in shared_tasks:
+                va = task_metrics[ha][t][metric_key]
+                vb = task_metrics[hb][t][metric_key]
+                if va is None or vb is None:
+                    continue
+                diffs.append(va - vb)
             if metric_key == "pass_pp":
                 pass_diffs = diffs
             pair_seed = seed + pair_idx * 97 + metric_idx * 13
+            if not diffs:
+                metric_results[metric_key] = PairedTestResult(
+                    n_tasks=0,
+                    mean_diff=0.0,
+                    ci_low=0.0,
+                    ci_high=0.0,
+                    p_value=1.0,
+                    p_holm=None,
+                    exact=True,
+                )
+                continue
             p_val, is_exact = paired_sign_flip_permutation(
                 diffs, n_resamples=n_permutations, seed=pair_seed
             )
@@ -384,7 +432,7 @@ def analyze_study(
                 diffs, confidence=0.95, n_resamples=n_bootstrap, seed=pair_seed + 1
             )
             metric_results[metric_key] = PairedTestResult(
-                n_tasks=len(shared_tasks),
+                n_tasks=len(diffs),
                 mean_diff=sum(diffs) / len(diffs),
                 ci_low=ci_lo,
                 ci_high=ci_hi,
@@ -436,6 +484,38 @@ def analyze_study(
         for i, (ha, hb, p_res, u_res, m_res, c_res, mde_pp) in enumerate(raw_results)
     )
 
+    stratified_groups: list[StratifiedGroupSummary] = []
+    if task_graders:
+        harness_order = [hs.harness for hs in harness_summaries]
+        records_by_grader: dict[str, list[CellAttemptRecord]] = defaultdict(list)
+        for r in records:
+            grader = task_graders.get(r.task_id)
+            if grader is not None:
+                records_by_grader[grader].append(r)
+        preferred_order = ["verifier", "llm-judged"]
+        ordered_graders = [g for g in preferred_order if g in records_by_grader] + sorted(
+            g for g in records_by_grader if g not in preferred_order
+        )
+        for grader in ordered_graders:
+            g_records = records_by_grader[grader]
+            g_overall = _summarize_group(grader, g_records)
+            g_by_harness: dict[str, list[CellAttemptRecord]] = defaultdict(list)
+            for r in g_records:
+                g_by_harness[r.harness].append(r)
+            g_harnesses = tuple(
+                _summarize_group(h, g_by_harness[h]) for h in harness_order if h in g_by_harness
+            )
+            stratified_groups.append(
+                StratifiedGroupSummary(
+                    group=grader,
+                    n_tasks=len({r.task_id for r in g_records}),
+                    scored_cells=g_overall.scored_cells,
+                    passed_cells=g_overall.passed_cells,
+                    pass_rate=g_overall.pass_rate,
+                    harnesses=g_harnesses,
+                )
+            )
+
     return StudySummary(
         study_id=resolved_study_id,
         n_tasks=len(tasks),
@@ -452,6 +532,7 @@ def analyze_study(
         settled_usd=overall.settled_usd,
         fenced_reserved_usd=overall.fenced_reserved_usd,
         usd_per_attempt=overall.usd_per_attempt,
+        usd_per_scored_cell=overall.usd_per_scored_cell,
         usd_per_pass=overall.usd_per_pass,
         cell_hours=overall.cell_hours,
         median_minutes=overall.median_minutes,
@@ -464,4 +545,5 @@ def analyze_study(
         reconciled_mismatch=overall.reconciled_mismatch,
         harnesses=tuple(harness_summaries),
         pairwise=pairwise_out,
+        stratified_by_grader=tuple(stratified_groups),
     )
