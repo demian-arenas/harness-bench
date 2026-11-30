@@ -57,6 +57,16 @@ def test_study_a_reproduces_primary_findings() -> None:
     assert v_rates["droid"] > v_rates["droid-factory-config"] > v_rates["t3-droid"]
     assert s.usd_per_scored_cell > 0.0
 
+    # Verify Student-t and Bonferroni (m=3) CIs are computed deterministically in stats/
+    dfc_pr = by_label["droid-factory-config - droid"].pass_rate_pp
+    t3_pr = by_label["t3-droid - droid"].pass_rate_pp
+    assert dfc_pr.bonferroni_ci_low is not None and dfc_pr.bonferroni_ci_high is not None
+    assert abs(dfc_pr.bonferroni_ci_low - (-8.728)) < 0.02
+    assert abs(dfc_pr.bonferroni_ci_high - 2.845) < 0.02
+    assert t3_pr.bonferroni_ci_low is not None and t3_pr.bonferroni_ci_high is not None
+    assert abs(t3_pr.bonferroni_ci_low - (-10.561)) < 0.02
+    assert abs(t3_pr.bonferroni_ci_high - 1.150) < 0.02
+
 
 def test_study_b_reproduces_primary_findings() -> None:
     s = analyze_committed_study(STUDIES_DIR, "study_b_7harness_sweep")
@@ -256,7 +266,42 @@ def test_zero_settled_cost_svg_and_cache_zero_token_exclusion() -> None:
     root_el = ET.fromstring(svg)
     assert root_el.tag.endswith("svg")
 
-    # > 4 harnesses without explicit baseline/pairs must raise ValueError.
+    # > 4 harnesses without explicit baseline/pairs must raise ValueError, and CLI returns exit 2 cleanly.
     many = [_rec("t1", f"h{i}", 100, 50) for i in range(5)]
     with pytest.raises(ValueError, match="explicit --baseline or pairs"):
         analyze_study(many)
+
+
+def test_cli_analyze_auto_loads_tasks_toml_and_handles_missing_baseline_cleanly(
+    tmp_path: Path,
+) -> None:
+    out_a = tmp_path / "study_a_cli"
+    assert (
+        cli_main(
+            [
+                "analyze",
+                "--cells",
+                str(STUDIES_DIR / "study_a_10rep_confirmation" / "cells.csv"),
+                "--output-dir",
+                str(out_a),
+            ]
+        )
+        == 0
+    )
+    assert "## Pass-Rate Stratification by Grader Type" in (out_a / "report.md").read_text(
+        encoding="utf-8"
+    )
+
+    out_b = tmp_path / "study_b_cli"
+    assert (
+        cli_main(
+            [
+                "analyze",
+                "--cells",
+                str(STUDIES_DIR / "study_b_7harness_sweep" / "cells.csv"),
+                "--output-dir",
+                str(out_b),
+            ]
+        )
+        == 2
+    )

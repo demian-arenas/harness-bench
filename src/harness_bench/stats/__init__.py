@@ -16,6 +16,7 @@ from .inference import (
     holm_bonferroni,
     minimum_detectable_effect,
     paired_sign_flip_permutation,
+    paired_student_t_ci,
 )
 
 __all__ = [
@@ -31,5 +32,6 @@ __all__ = [
     "load_task_graders",
     "minimum_detectable_effect",
     "paired_sign_flip_permutation",
+    "paired_student_t_ci",
     "write_cells_csv",
 ]

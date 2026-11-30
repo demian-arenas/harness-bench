@@ -191,254 +191,350 @@
   "pairwise": [
     {
       "cache_read_pp": {
+        "bonferroni_ci_high": 2.9383174136769323,
+        "bonferroni_ci_low": -0.12325178813334792,
         "ci_high": 2.5003958885598623,
         "ci_low": 0.4014255798098469,
         "exact": false,
         "mean_diff": 1.4075328127717923,
         "n_tasks": 34,
         "p_holm": 0.05339733013349333,
-        "p_value": 0.013349332533373332
+        "p_value": 0.013349332533373332,
+        "t_ci_high": 2.5171409066381187,
+        "t_ci_low": 0.2979247189054661
       },
       "harness_a": "omp-practical",
       "harness_b": "droid",
       "label": "omp-practical - droid",
       "minutes_per_attempt": {
+        "bonferroni_ci_high": 3.042048689124773,
+        "bonferroni_ci_low": -4.758412806771831,
         "ci_high": 1.276886284109477,
         "ci_low": -3.920568991421567,
         "exact": false,
         "mean_diff": -0.8581820588235293,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.7316634168291586
+        "p_value": 0.7316634168291586,
+        "t_ci_high": 1.968948292050658,
+        "t_ci_low": -3.685312409697717
       },
       "pass_rate_mde_pp_80pct": 19.117177421894908,
       "pass_rate_pp": {
+        "bonferroni_ci_high": 21.525584644150722,
+        "bonferroni_ci_low": -7.8000944480722865,
         "ci_high": 16.666666666666668,
         "ci_low": -2.9411764705882355,
         "exact": false,
         "mean_diff": 6.862745098039215,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.27473626318684063
+        "p_value": 0.27473626318684063,
+        "t_ci_high": 17.491285148552045,
+        "t_ci_low": -3.765794952473607
       },
       "usd_per_attempt": {
+        "bonferroni_ci_high": 0.16689717029385095,
+        "bonferroni_ci_low": 0.027002012059090197,
         "ci_high": 0.14897821665441177,
         "ci_low": 0.052915893995098065,
         "exact": false,
         "mean_diff": 0.09694959117647059,
         "n_tasks": 34,
         "p_holm": 0.0004999750012499375,
-        "p_value": 9.99950002499875e-05
+        "p_value": 9.99950002499875e-05,
+        "t_ci_high": 0.1476519564139493,
+        "t_ci_low": 0.04624722593899187
       }
     },
     {
       "cache_read_pp": {
+        "bonferroni_ci_high": 1.4789366229708683,
+        "bonferroni_ci_low": -0.440031015313049,
         "ci_high": 1.169450946550679,
         "ci_low": -0.15893853775883574,
         "exact": false,
         "mean_diff": 0.5194528038289096,
         "n_tasks": 34,
         "p_holm": 0.4082795860206989,
-        "p_value": 0.13609319534023298
+        "p_value": 0.13609319534023298,
+        "t_ci_high": 1.2149464814006414,
+        "t_ci_low": -0.17604087374282218
       },
       "harness_a": "droid-factory-config",
       "harness_b": "droid",
       "label": "droid-factory-config - droid",
       "minutes_per_attempt": {
+        "bonferroni_ci_high": 3.039662121032671,
+        "bonferroni_ci_low": -3.745151402078422,
         "ci_high": 1.5377821376633989,
         "ci_low": -3.036608514705882,
         "exact": false,
         "mean_diff": -0.3527446405228755,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.9542022898855057
+        "p_value": 0.9542022898855057,
+        "t_ci_high": 2.106283231904847,
+        "t_ci_low": -2.811772512950598
       },
       "pass_rate_mde_pp_80pct": 19.36045988029468,
       "pass_rate_pp": {
+        "bonferroni_ci_high": 19.75139752378568,
+        "bonferroni_ci_low": -9.947475955158229,
         "ci_high": 14.705882352941178,
         "ci_low": -4.901960784313725,
         "exact": false,
         "mean_diff": 4.901960784313726,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.46507674616269185
+        "p_value": 0.46507674616269185,
+        "t_ci_high": 15.665758111338917,
+        "t_ci_low": -5.861836542711463
       },
       "usd_per_attempt": {
+        "bonferroni_ci_high": 0.03909214014147308,
+        "bonferroni_ci_low": -0.0013449764159828882,
         "ci_high": 0.03420956339460784,
         "ci_low": 0.006216774901960783,
         "exact": false,
         "mean_diff": 0.018873581862745098,
         "n_tasks": 34,
         "p_holm": 0.008099595020248988,
-        "p_value": 0.0026998650067496625
+        "p_value": 0.0026998650067496625,
+        "t_ci_high": 0.03352925314341983,
+        "t_ci_low": 0.004217910582070369
       }
     },
     {
       "cache_read_pp": {
+        "bonferroni_ci_high": 3.6827976753792955,
+        "bonferroni_ci_low": 1.5760450971291133,
         "ci_high": 3.3571797033581188,
         "ci_low": 1.9214963943020544,
         "exact": false,
         "mean_diff": 2.6294213862542044,
         "n_tasks": 34,
         "p_holm": 0.0002999850007499625,
-        "p_value": 4.999750012499375e-05
+        "p_value": 4.999750012499375e-05,
+        "t_ci_high": 3.3929741784687026,
+        "t_ci_low": 1.865868594039706
       },
       "harness_a": "t3-droid",
       "harness_b": "droid",
       "label": "t3-droid - droid",
       "minutes_per_attempt": {
+        "bonferroni_ci_high": 3.3482302917604807,
+        "bonferroni_ci_low": -4.068018004178782,
         "ci_high": 1.7414676164215679,
         "ci_low": -3.216843278594771,
         "exact": false,
         "mean_diff": -0.3598938562091504,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.9017549122543873
+        "p_value": 0.9017549122543873,
+        "t_ci_high": 2.3279856568296986,
+        "t_ci_low": -3.047773369248
       },
       "pass_rate_mde_pp_80pct": 20.18887506681637,
       "pass_rate_pp": {
+        "bonferroni_ci_high": 18.42600611820037,
+        "bonferroni_ci_low": -12.543653177023899,
         "ci_high": 13.72549019607843,
         "ci_low": -7.84313725490196,
         "exact": false,
         "mean_diff": 2.9411764705882355,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.7251137443127844
+        "p_value": 0.7251137443127844,
+        "t_ci_high": 14.165546182023828,
+        "t_ci_low": -8.283193240847357
       },
       "usd_per_attempt": {
+        "bonferroni_ci_high": 0.08998877772316302,
+        "bonferroni_ci_low": 0.007974668355268326,
         "ci_high": 0.08092260511029412,
         "ci_low": 0.024028224571078432,
         "exact": false,
         "mean_diff": 0.048981723039215684,
         "n_tasks": 34,
         "p_holm": 0.0004999750012499375,
-        "p_value": 9.99950002499875e-05
+        "p_value": 9.99950002499875e-05,
+        "t_ci_high": 0.07870619227938325,
+        "t_ci_low": 0.019257253799048107
       }
     },
     {
       "cache_read_pp": {
+        "bonferroni_ci_high": 3.6074489019144247,
+        "bonferroni_ci_low": -2.6856919960398846,
         "ci_high": 2.3219975027780158,
         "ci_low": -1.968024181253567,
         "exact": false,
         "mean_diff": 0.46087845293727,
         "n_tasks": 34,
         "p_holm": 0.9825508724563772,
-        "p_value": 0.7728113594320284
+        "p_value": 0.7728113594320284,
+        "t_ci_high": 2.741708842817845,
+        "t_ci_low": -1.8199519369433048
       },
       "harness_a": "t3-codex",
       "harness_b": "droid",
       "label": "t3-codex - droid",
       "minutes_per_attempt": {
+        "bonferroni_ci_high": -0.1814490145624439,
+        "bonferroni_ci_low": -2.4209690246532416,
         "ci_high": -0.5890139246323526,
         "ci_low": -2.1160792003676465,
         "exact": false,
         "mean_diff": -1.301209019607843,
         "n_tasks": 34,
         "p_holm": 0.002999850007499625,
-        "p_value": 0.0004999750012499375
+        "p_value": 0.0004999750012499375,
+        "t_ci_high": -0.4895371723397842,
+        "t_ci_low": -2.1128808668759014
       },
       "pass_rate_mde_pp_80pct": 23.309316212830957,
       "pass_rate_pp": {
+        "bonferroni_ci_high": 18.85859436295172,
+        "bonferroni_ci_low": -16.89781004922623,
         "ci_high": 12.745098039215687,
         "ci_low": -11.764705882352938,
         "exact": false,
         "mean_diff": 0.9803921568627454,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 1.0
+        "p_value": 1.0,
+        "t_ci_high": 13.939627479667282,
+        "t_ci_low": -11.978843165941788
       },
       "usd_per_attempt": {
+        "bonferroni_ci_high": 0.020324763672207743,
+        "bonferroni_ci_low": -0.05975601857416854,
         "ci_high": 0.0017132469607843098,
         "ci_low": -0.05176601779411764,
         "exact": false,
         "mean_diff": -0.019715627450980395,
         "n_tasks": 34,
         "p_holm": 0.2686865656717164,
-        "p_value": 0.1343432828358582
+        "p_value": 0.1343432828358582,
+        "t_ci_high": 0.009308143787371742,
+        "t_ci_low": -0.04873939868933254
       }
     },
     {
       "cache_read_pp": {
+        "bonferroni_ci_high": 2.8355721372365497,
+        "bonferroni_ci_low": -1.6204343692509977,
         "ci_high": 1.9874092059170598,
         "ci_low": -1.0858342249657638,
         "exact": false,
         "mean_diff": 0.607568883992776,
         "n_tasks": 34,
         "p_holm": 0.9825508724563772,
-        "p_value": 0.4912754362281886
+        "p_value": 0.4912754362281886,
+        "t_ci_high": 2.222564515316739,
+        "t_ci_low": -1.007426747331187
       },
       "harness_a": "t3-claude",
       "harness_b": "droid",
       "label": "t3-claude - droid",
       "minutes_per_attempt": {
+        "bonferroni_ci_high": 2.102392792362655,
+        "bonferroni_ci_low": -1.3236338707940267,
         "ci_high": 1.6184860183823537,
         "ci_low": -0.7680371674836597,
         "exact": false,
         "mean_diff": 0.3893794607843142,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 0.551922403879806
+        "p_value": 0.551922403879806,
+        "t_ci_high": 1.6310782971172224,
+        "t_ci_low": -0.852319375548594
       },
       "pass_rate_mde_pp_80pct": 28.435025781677542,
       "pass_rate_pp": {
+        "bonferroni_ci_high": 20.8292197604678,
+        "bonferroni_ci_low": -22.79000407419329,
         "ci_high": 13.725490196078432,
         "ci_low": -16.66666666666666,
         "exact": false,
         "mean_diff": -0.9803921568627442,
         "n_tasks": 34,
         "p_holm": 1.0,
-        "p_value": 1.0
+        "p_value": 1.0,
+        "t_ci_high": 14.828573972822731,
+        "t_ci_low": -16.789358286548218
       },
       "usd_per_attempt": {
+        "bonferroni_ci_high": 0.03251071488712545,
+        "bonferroni_ci_low": -0.011886870769478397,
         "ci_high": 0.02535402604166666,
         "ci_low": -0.005263090367647054,
         "exact": false,
         "mean_diff": 0.010311922058823527,
         "n_tasks": 34,
         "p_holm": 0.2686865656717164,
-        "p_value": 0.19809009549522524
+        "p_value": 0.19809009549522524,
+        "t_ci_high": 0.026402990770764384,
+        "t_ci_low": -0.005779146653117328
       }
     },
     {
       "cache_read_pp": {
+        "bonferroni_ci_high": -2.9443727623472067,
+        "bonferroni_ci_low": -7.932022184744499,
         "ci_high": -3.7487795324226956,
         "ci_low": -7.183357725511492,
         "exact": false,
         "mean_diff": -5.438197473545853,
         "n_tasks": 34,
         "p_holm": 0.0002999850007499625,
-        "p_value": 4.999750012499375e-05
+        "p_value": 4.999750012499375e-05,
+        "t_ci_high": -3.630517880614445,
+        "t_ci_low": -7.245877066477261
       },
       "harness_a": "claude-ng-sdlc",
       "harness_b": "droid",
       "label": "claude-ng-sdlc - droid",
       "minutes_per_attempt": {
+        "bonferroni_ci_high": 5.603627531233511,
+        "bonferroni_ci_low": -0.3087183645668423,
         "ci_high": 4.835605933415032,
         "ci_low": 0.7464942573529414,
         "exact": false,
         "mean_diff": 2.647454583333334,
         "n_tasks": 34,
         "p_holm": 0.04899755012249388,
-        "p_value": 0.009799510024498775
+        "p_value": 0.009799510024498775,
+        "t_ci_high": 4.790272996792133,
+        "t_ci_low": 0.5046361698745354
       },
       "pass_rate_mde_pp_80pct": 16.989078974024764,
       "pass_rate_pp": {
+        "bonferroni_ci_high": 1.2658861101154741,
+        "bonferroni_ci_low": -24.79529787482135,
         "ci_high": -2.9411764705882346,
         "ci_low": -20.58823529411765,
         "exact": false,
         "mean_diff": -11.76470588235294,
         "n_tasks": 34,
         "p_holm": 0.1511924403779811,
-        "p_value": 0.02519874006299685
+        "p_value": 0.02519874006299685,
+        "t_ci_high": -2.319320598124648,
+        "t_ci_low": -21.21009116658123
       },
       "usd_per_attempt": {
+        "bonferroni_ci_high": 0.6800761094641917,
+        "bonferroni_ci_low": 0.17774453073188667,
         "ci_high": 0.6169058162745096,
         "ci_low": 0.269324538627451,
         "exact": false,
         "mean_diff": 0.4289103200980392,
         "n_tasks": 34,
         "p_holm": 0.0002999850007499625,
-        "p_value": 4.999750012499375e-05
+        "p_value": 4.999750012499375e-05,
+        "t_ci_high": 0.6109709396118606,
+        "t_ci_low": 0.24684970058421782
       }
     }
   ],

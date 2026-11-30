@@ -11,7 +11,7 @@ from scipy import stats as scipy_stats
 
 
 class PairedTestResult(BaseModel):
-    """Result of a paired task-blocked hypothesis test and bootstrap CI."""
+    """Result of a paired task-blocked hypothesis test, bootstrap CI, and Student-t CIs."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -19,6 +19,10 @@ class PairedTestResult(BaseModel):
     mean_diff: float
     ci_low: float
     ci_high: float
+    t_ci_low: float | None = None
+    t_ci_high: float | None = None
+    bonferroni_ci_low: float | None = None
+    bonferroni_ci_high: float | None = None
     p_value: float
     p_holm: float | None = None
     exact: bool
@@ -102,6 +106,32 @@ def bootstrap_mean_ci(
     alpha = 1.0 - confidence
     low, high = np.quantile(boot_means, [alpha / 2.0, 1.0 - alpha / 2.0])
     return float(low), float(high)
+
+
+def paired_student_t_ci(
+    values: Sequence[float],
+    *,
+    confidence: float = 0.95,
+    n_comparisons: int = 1,
+) -> tuple[float, float]:
+    """Two-sided paired Student-t CI (with optional Bonferroni family adjustment)."""
+    arr = np.asarray(values, dtype=np.float64)
+    n = int(arr.size)
+    if n == 0:
+        raise ValueError("values must be non-empty")
+    if not (0.0 < confidence < 1.0):
+        raise ValueError("confidence must lie strictly in (0, 1)")
+    if n_comparisons < 1:
+        raise ValueError("n_comparisons must be >= 1")
+
+    mean = float(np.mean(arr))
+    if n == 1:
+        return mean, mean
+    sd = float(np.std(arr, ddof=1))
+    alpha = (1.0 - confidence) / float(n_comparisons)
+    t_crit = float(scipy_stats.t.ppf(1.0 - alpha / 2.0, df=n - 1))
+    half = t_crit * sd / math.sqrt(n)
+    return mean - half, mean + half
 
 
 def minimum_detectable_effect(

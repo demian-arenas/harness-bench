@@ -27,7 +27,7 @@ from harness_bench.reporting import (
 )
 from harness_bench.runners import OpenAIHttpConfig, OpenAIHttpRunner
 from harness_bench.schedule import SealedSchedule, build_sealed_schedule
-from harness_bench.stats import analyze_study, load_cells_csv, write_cells_csv
+from harness_bench.stats import analyze_study, load_cells_csv, load_task_graders, write_cells_csv
 
 MARKER_RE = re.compile(
     r"(<!-- BEGIN:GENERATED:(?P<name>[a-z0-9_-]+) -->\n)(?P<body>.*?)(<!-- END:GENERATED:(?P=name) -->)",
@@ -173,7 +173,22 @@ def _cmd_collect(args: argparse.Namespace) -> int:
 
 def _cmd_analyze(args: argparse.Namespace) -> int:
     records = load_cells_csv(args.cells)
-    summary = analyze_study(records, study_id=args.study_id, baseline=args.baseline)
+    tasks_toml: Path | None = args.tasks_toml
+    if tasks_toml is None:
+        sibling = args.cells.resolve().parent.parent / "tasks.toml"
+        if sibling.exists():
+            tasks_toml = sibling
+    task_graders = load_task_graders(tasks_toml) if tasks_toml is not None else None
+    try:
+        summary = analyze_study(
+            records,
+            study_id=args.study_id,
+            baseline=args.baseline,
+            task_graders=task_graders,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     out_dir: Path = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(render_summary_json(summary), encoding="utf-8")
@@ -504,6 +519,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--baseline",
         default=None,
         help="Baseline harness label (required when analyzing > 4 harnesses).",
+    )
+    p_analyze.add_argument(
+        "--tasks-toml",
+        type=Path,
+        default=None,
+        help="Optional tasks.toml manifest for verifier vs. llm-judged stratification (auto-detected if sibling exists).",
     )
     p_analyze.add_argument("--output-dir", type=Path, required=True)
 

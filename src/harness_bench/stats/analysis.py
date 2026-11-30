@@ -19,6 +19,7 @@ from .inference import (
     holm_bonferroni,
     minimum_detectable_effect,
     paired_sign_flip_permutation,
+    paired_student_t_ci,
 )
 
 
@@ -431,11 +432,19 @@ def analyze_study(
             ci_lo, ci_hi = bootstrap_mean_ci(
                 diffs, confidence=0.95, n_resamples=n_bootstrap, seed=pair_seed + 1
             )
+            t_lo, t_hi = paired_student_t_ci(diffs, confidence=0.95, n_comparisons=1)
+            bonf_lo, bonf_hi = paired_student_t_ci(
+                diffs, confidence=0.95, n_comparisons=max(1, len(pairs_list))
+            )
             metric_results[metric_key] = PairedTestResult(
                 n_tasks=len(diffs),
                 mean_diff=sum(diffs) / len(diffs),
                 ci_low=ci_lo,
                 ci_high=ci_hi,
+                t_ci_low=t_lo,
+                t_ci_high=t_hi,
+                bonferroni_ci_low=bonf_lo,
+                bonferroni_ci_high=bonf_hi,
                 p_value=p_val,
                 p_holm=None,
                 exact=is_exact,
