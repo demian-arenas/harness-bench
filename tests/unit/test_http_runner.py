@@ -11,22 +11,25 @@ from typing import Any
 
 import pytest
 
-from harness_bench.dispatch import run_campaign
+from harness_bench.dispatch import AttemptStore, run_campaign
 from harness_bench.domain import BudgetPolicy
 from harness_bench.ledger import BudgetLedger
-from harness_bench.runners import OpenAIHttpConfig, OpenAIHttpRunner
+from harness_bench.runners import OpenAIHttpConfig, OpenAIHttpRunner, openai_http
 from harness_bench.schedule import build_sealed_schedule
 
 
 def _start_mock_server(
     responses: list[tuple[int, dict[str, Any] | str]],
+    captured: list[bytes] | None = None,
 ) -> tuple[ThreadingHTTPServer, str]:
     queue = list(responses)
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
-            _ = self.rfile.read(length)
+            request_body = self.rfile.read(length)
+            if captured is not None:
+                captured.append(request_body)
             status, payload = queue.pop(0)
             body = (
                 payload.encode("utf-8")
@@ -244,3 +247,56 @@ def test_openai_http_runner_fences_truncated_chunked_and_invalid_utf8(tmp_path: 
     finally:
         t.join(timeout=5.0)
         srv.close()
+
+
+@pytest.mark.parametrize(
+    "base_url", ["file:///etc/passwd", "ftp://example.test/v1", "localhost:8080/v1", "http://"]
+)
+def test_openai_http_config_rejects_non_http_base_url(base_url: str) -> None:
+    with pytest.raises(ValueError, match="http:// or https://"):
+        OpenAIHttpConfig(base_url=base_url, api_key="k", model="gpt-6.1-terra")
+
+
+def test_openai_http_runner_sends_max_tokens_and_bounds_response_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    valid = {
+        "choices": [{"message": {"content": "PASS_TOKEN"}}],
+        "usage": {"prompt_tokens": 500, "completion_tokens": 20, "total_tokens": 520},
+    }
+    captured: list[bytes] = []
+    server, base_url = _start_mock_server([(200, valid)], captured)
+    try:
+        policy = BudgetPolicy(
+            limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=20
+        )
+        # Oversized body: anything beyond the cap must fence, never settle or be parsed.
+        monkeypatch.setattr(openai_http, "MAX_RESPONSE_BYTES", len(json.dumps(valid)) - 1)
+        sched = build_sealed_schedule(
+            tasks=["t1"], harnesses=["http-agent"], repetitions=1, seed=21
+        )
+        runner = OpenAIHttpRunner(
+            OpenAIHttpConfig(base_url=base_url, api_key="test-token", model="gpt-6.1-terra"),
+            grader=lambda _cell, _text: 1.0,
+        )
+        result = run_campaign(
+            tmp_path / "big", schedule=sched, policy=policy, runner=runner, max_attempts=1
+        )
+        assert result.scored_cells == 0
+        assert result.infra_invalid_count == 1
+
+        ledger = BudgetLedger(tmp_path / "big" / "budget.sqlite", policy)
+        snap = ledger.snapshot()
+        assert (snap.fenced_count, snap.settled_count, snap.reserved_count) == (1, 0, 0)
+        row = AttemptStore.read_attempts_readonly(tmp_path / "big" / "dispatch.sqlite", sched)[0]
+        assert row.reason == "gateway_response_too_large"
+        req = ledger.get_request(f"{row.cell_id}-t00")
+        assert req is not None and req.fence_reason == "response_too_large"
+
+        # The wire request caps generation at the ledger's reserved output-token bound.
+        assert len(captured) == 1
+        sent = json.loads(captured[0])
+        assert sent["max_tokens"] == policy.pricing.max_output_tokens
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -479,7 +479,7 @@ def render_html_report(
             f"({study_a.study_id} + {study_b.study_id})."
         )
         cards_html = f"""    <div class="cards">
-      <div class="card"><div class="k">Total Scored Cells (A + B)</div><div class="v">{total_scored:,}</div><div class="sub">34 public tasks</div></div>
+      <div class="card"><div class="k">Total Scored Cells (A + B)</div><div class="v">{total_scored:,}</div><div class="sub">{study_a.n_tasks} public tasks</div></div>
       <div class="card"><div class="k">Study A (N=10, {study_a.scored_cells:,})</div><div class="v">{100.0 * study_a.pass_rate:.1f}%</div><div class="sub">${study_a.settled_usd:.2f} settled</div></div>
       <div class="card"><div class="k">Study B (N=3, {study_b.scored_cells:,})</div><div class="v">{100.0 * study_b.pass_rate:.1f}%</div><div class="sub">${study_b.settled_usd:.2f} settled</div></div>
       <div class="card"><div class="k">Combined Settled Spend</div><div class="v">${total_settled:.2f}</div><div class="sub">${total_fenced:.2f} fenced exposure</div></div>

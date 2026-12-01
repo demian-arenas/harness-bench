@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 import tempfile
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 
 from harness_bench.dispatch import (
@@ -45,11 +46,26 @@ def _load_default_pricing(studies_dir: Path, pricing_toml: Path | None = None) -
     return PricingTier()
 
 
+def _usd_arg(text: str) -> Decimal:
+    """Parse a non-negative, finite USD amount exactly (no binary float rounding)."""
+    try:
+        value = Decimal(text)
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError(f"invalid USD amount: {text!r}") from exc
+    if not value.is_finite() or value < 0:
+        raise argparse.ArgumentTypeError(f"USD amount must be finite and >= 0: {text!r}")
+    return value
+
+
+def _usd_to_micro(value: Decimal) -> int:
+    return int((value * 1_000_000).to_integral_value(rounding=ROUND_HALF_EVEN))
+
+
 def _policy_from_args(args: argparse.Namespace) -> BudgetPolicy:
     pricing = _load_default_pricing(Path("studies"), getattr(args, "pricing_toml", None))
     return BudgetPolicy(
-        limit_micro=round(float(args.limit_usd) * 1_000_000),
-        budget_guard_micro=round(float(args.guard_usd) * 1_000_000),
+        limit_micro=_usd_to_micro(args.limit_usd),
+        budget_guard_micro=_usd_to_micro(args.guard_usd),
         request_limit=int(args.request_limit),
         pricing=pricing,
     )
@@ -440,8 +456,12 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
 
 def _add_budget_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--limit-usd", type=float, default=50.0, help="Campaign USD budget limit.")
-    parser.add_argument("--guard-usd", type=float, default=5.0, help="Pre-dispatch safety margin.")
+    parser.add_argument(
+        "--limit-usd", type=_usd_arg, default=Decimal("50"), help="Campaign USD budget limit."
+    )
+    parser.add_argument(
+        "--guard-usd", type=_usd_arg, default=Decimal("5"), help="Pre-dispatch safety margin."
+    )
     parser.add_argument("--request-limit", type=int, default=10_000, help="Max API requests.")
     parser.add_argument(
         "--pricing-toml",

@@ -7,6 +7,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,9 @@ from pathlib import Path
 from harness_bench.dispatch import CellRunOutcome
 from harness_bench.domain import CellSpec, sha256_bytes
 from harness_bench.ledger import BudgetLedger, MalformedUsageFencedError
+
+# Upper bound on response bytes read from the gateway; larger bodies are fenced.
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 def load_dotenv(path: Path) -> dict[str, str]:
@@ -42,6 +46,13 @@ class OpenAIHttpConfig:
     api_key: str
     model: str
     timeout_sec: float = 60.0
+
+    def __post_init__(self) -> None:
+        parts = urllib.parse.urlsplit(self.base_url)
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError(
+                f"base_url must be an absolute http:// or https:// URL, got {self.base_url!r}"
+            )
 
     @classmethod
     def from_env(cls, *, dotenv_path: Path | None = None) -> OpenAIHttpConfig:
@@ -119,9 +130,11 @@ class OpenAIHttpRunner:
         ledger: BudgetLedger,
     ) -> CellRunOutcome:
         started = time.monotonic()
+        # Cap generation on the wire at the same output-token bound the ledger reserves for.
         payload = {
             "model": self._config.model,
             "messages": self._prompt_builder(cell),
+            "max_tokens": ledger.policy.pricing.max_output_tokens,
         }
         wire = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         req_id = f"{cell_id}-t00"
@@ -145,7 +158,17 @@ class OpenAIHttpRunner:
         try:
             try:
                 with urllib.request.urlopen(http_req, timeout=self._config.timeout_sec) as resp:
-                    body = resp.read().decode("utf-8")
+                    raw = resp.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    ledger.fence(request_id=req_id, reason="response_too_large")
+                    settled = True
+                    return CellRunOutcome(
+                        status="infra_invalid",
+                        reward=None,
+                        duration_sec=round(time.monotonic() - started, 3),
+                        reason="gateway_response_too_large",
+                    )
+                body = raw.decode("utf-8")
             except (
                 urllib.error.URLError,
                 http.client.HTTPException,

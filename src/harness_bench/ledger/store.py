@@ -527,6 +527,7 @@ class BudgetLedger:
     @staticmethod
     def _connect_readonly(db_path: Path, timeout_sec: float = 30.0) -> sqlite3.Connection:
         resolved = db_path.resolve()
+        con: sqlite3.Connection | None = None
         try:
             con = sqlite3.connect(
                 f"{resolved.as_uri()}?mode=ro",
@@ -538,6 +539,8 @@ class BudgetLedger:
             con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
             return con
         except sqlite3.OperationalError:
+            if con is not None:
+                con.close()
             wal_path = Path(f"{resolved}-wal")
             if wal_path.exists() and wal_path.stat().st_size > 0:
                 raise

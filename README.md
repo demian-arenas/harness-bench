@@ -68,6 +68,8 @@ flowchart LR
 
 ## Empirical Results (Generated from `studies/*/cells.csv`, CI Drift-Checked)
 
+In the outcome tables below, `USD`, `$/att`, and `$/pass` are settled spend only (fenced worst-case reservations are reported separately), and `Mtok` is total input megatokens (uncached + cache read + cache write) across all attempts.
+
 All costs use explicit API-equivalent rates loaded from [`studies/pricing_table.toml`](studies/pricing_table.toml) and count **every physical attempt** (passing, failing, `infra_invalid`, and superseded reruns). Aggregate `Cache` is token-weighted; paired `Cache read (pp)` averages per-attempt ratios within each task so small and large tasks carry equal weight in paired inference.
 
 **Operational caveats.** Budget fencing is deliberately conservative: each unreceipted request stays fenced at a worst-case `$3.585` reservation, which left `$118.31` fenced in Study A (stopping it on `budget_guard` with 9 cells unrun) and `$326.24` in Study B. This is a known fail-closed trade-off; a production system would use dynamic reservations. Study B also contains `101` superseded reruns across `87/714` cells (`12.2%`, `11` verdict flips) caused by a mid-sweep judge migration and host OOMs; see [`studies/README.md`](studies/README.md).

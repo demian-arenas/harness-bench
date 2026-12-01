@@ -331,12 +331,15 @@ class AttemptStore:
     @classmethod
     def _connect_readonly(cls, db_path: Path) -> sqlite3.Connection:
         resolved = db_path.resolve()
+        con: sqlite3.Connection | None = None
         try:
             con = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True, timeout=30.0)
             con.execute("PRAGMA busy_timeout=30000")
             con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
             return con
         except sqlite3.OperationalError:
+            if con is not None:
+                con.close()
             wal_path = Path(f"{resolved}-wal")
             if wal_path.exists() and wal_path.stat().st_size > 0:
                 raise
@@ -421,7 +424,13 @@ class AttemptStore:
         *,
         source_label: str,
     ) -> int:
-        """Atomically insert carried attempts in one SQLite transaction, failing on conflicts."""
+        """Atomically insert carried attempts in one SQLite transaction, failing on conflicts.
+
+        Identical rows already present at the same ``(idx, attempt)`` are skipped so
+        retries stay idempotent. Any other conflict (different content at the same
+        key, an existing ``scored`` row for the same cell under another attempt, or
+        a ``cell_id`` collision) raises :class:`DispatchError` and rolls back.
+        """
         inserted = 0
         with self._immediate_tx() as con:
             for row in rows:
@@ -442,26 +451,43 @@ class AttemptStore:
                         )
                     continue
 
-                con.execute(
-                    """
-                    INSERT INTO attempts (
-                        idx, attempt, cell_id, status, reason, reward,
-                        started_at, finished_at, duration_sec, carried_from
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        row.idx,
-                        row.attempt,
-                        row.cell_id,
-                        row.status,
-                        row.reason,
-                        row.reward,
-                        row.started_at,
-                        row.finished_at,
-                        row.duration_sec,
-                        row.carried_from or source_label,
-                    ),
-                )
+                if row.status == "scored":
+                    already_scored = con.execute(
+                        "SELECT attempt FROM attempts WHERE idx = ? AND status = 'scored'",
+                        (row.idx,),
+                    ).fetchone()
+                    if already_scored is not None:
+                        raise DispatchError(
+                            f"Destination already has a scored attempt for idx={row.idx} "
+                            f"(attempt={already_scored[0]}); refusing to carry attempt={row.attempt}"
+                        )
+
+                try:
+                    con.execute(
+                        """
+                        INSERT INTO attempts (
+                            idx, attempt, cell_id, status, reason, reward,
+                            started_at, finished_at, duration_sec, carried_from
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            row.idx,
+                            row.attempt,
+                            row.cell_id,
+                            row.status,
+                            row.reason,
+                            row.reward,
+                            row.started_at,
+                            row.finished_at,
+                            row.duration_sec,
+                            row.carried_from or source_label,
+                        ),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise DispatchError(
+                        f"Cannot carry attempt idx={row.idx}, attempt={row.attempt}, "
+                        f"cell_id={row.cell_id!r}: {exc}"
+                    ) from exc
                 inserted += 1
         return inserted
 
@@ -588,6 +614,10 @@ def run_campaign(
                         duration_sec=round(time.monotonic() - cell_started, 3),
                         reason=f"runner_exception:{type(exc).__name__}",
                     )
+                else:
+                    # A runner may return normally while leaving a reservation open; fence it
+                    # so worst-case exposure never leaks into active_reserved_micro.
+                    ledger.fence_cell_reserved(cell_id, reason="runner_returned_unsettled")
 
                 store.mark_finished(idx=cell.index, attempt=next_attempt, outcome=outcome)
                 with lock:
