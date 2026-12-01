@@ -425,3 +425,107 @@ def test_readonly_0555_archived_root_collects_cleanly(tmp_path: Path) -> None:
     finally:
         for p in all_paths:
             os.chmod(p, 0o644 if p.is_file() else 0o755)
+
+
+def test_carry_rejects_active_source_writer_lock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+    import sys
+
+    from harness_bench.cli.main import main as cli_main
+    from harness_bench.dispatch import CampaignLockError
+
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=50)
+    sched_v1 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=31, code_version="v1"
+    )
+    sched_v2 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=31, code_version="v2"
+    )
+    src = tmp_path / "src-active"
+    dst = tmp_path / "dst-carry"
+    seal_v2_path = tmp_path / "seal_v2.json"
+    sched_v2.save(seal_v2_path)
+    run_campaign(src, schedule=sched_v1, policy=policy, runner=DeterministicFixtureRunner())
+
+    # Hold an exclusive flock on source/.lock from a separate process to simulate an active writer.
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import fcntl, sys; "
+                "f = open(sys.argv[1], 'a+'); "
+                "fcntl.flock(f.fileno(), fcntl.LOCK_EX); "
+                "print('LOCKED', flush=True); "
+                "sys.stdin.readline()"
+            ),
+            str(src / ".lock"),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "LOCKED"
+
+        with pytest.raises(CampaignLockError, match="Source campaign root"):
+            carry_campaign(
+                source_root=src,
+                dest_root=dst,
+                dest_schedule=sched_v2,
+                policy=policy,
+            )
+        assert not (dst / "dispatch.sqlite").exists()
+
+        # CLI must return clean exit code 2 (no raw traceback) when lock is held.
+        rc = cli_main(
+            [
+                "carry",
+                "--source-root",
+                str(src),
+                "--dest-root",
+                str(dst),
+                "--dest-seal",
+                str(seal_v2_path),
+            ]
+        )
+        assert rc == 2
+        err = capsys.readouterr().err
+        assert "currently locked" in err
+    finally:
+        if holder.stdin is not None:
+            holder.stdin.write("\n")
+            holder.stdin.flush()
+        holder.wait(timeout=5)
+
+
+def test_carry_succeeds_from_readonly_0555_archived_source(tmp_path: Path) -> None:
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=50)
+    sched_v1 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=37, code_version="v1"
+    )
+    sched_v2 = build_sealed_schedule(
+        tasks=["t1", "t2"], harnesses=["h1"], repetitions=1, seed=37, code_version="v2"
+    )
+    src = tmp_path / "src-ro"
+    dst = tmp_path / "dst-ro"
+    run_campaign(src, schedule=sched_v1, policy=policy, runner=DeterministicFixtureRunner())
+
+    all_paths = [src, *sorted(src.rglob("*"))]
+    try:
+        for p in reversed(all_paths):
+            os.chmod(p, 0o444 if p.is_file() else 0o555)
+        rep = carry_campaign(
+            source_root=src,
+            dest_root=dst,
+            dest_schedule=sched_v2,
+            policy=policy,
+        )
+        assert rep.carried_scored == 2
+    finally:
+        for p in all_paths:
+            os.chmod(p, 0o644 if p.is_file() else 0o755)

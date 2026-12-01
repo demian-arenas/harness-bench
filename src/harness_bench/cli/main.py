@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from harness_bench.dispatch import (
+    CampaignLockError,
     CellRunner,
     carry_campaign,
     collect_failure_inclusive_records,
@@ -562,22 +563,26 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "schedule":
-        return _cmd_schedule(args)
-    if args.command == "run":
-        return _cmd_run(args)
-    if args.command == "carry":
-        return _cmd_carry(args)
-    if args.command == "collect":
-        return _cmd_collect(args)
-    if args.command == "analyze":
-        return _cmd_analyze(args)
-    if args.command == "verify-studies":
-        return _cmd_verify_studies(args)
-    if args.command == "report":
-        return _cmd_report(args)
-    if args.command == "demo":
-        return _cmd_demo(args)
+    try:
+        if args.command == "schedule":
+            return _cmd_schedule(args)
+        if args.command == "run":
+            return _cmd_run(args)
+        if args.command == "carry":
+            return _cmd_carry(args)
+        if args.command == "collect":
+            return _cmd_collect(args)
+        if args.command == "analyze":
+            return _cmd_analyze(args)
+        if args.command == "verify-studies":
+            return _cmd_verify_studies(args)
+        if args.command == "report":
+            return _cmd_report(args)
+        if args.command == "demo":
+            return _cmd_demo(args)
+    except CampaignLockError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     return 2
 
 

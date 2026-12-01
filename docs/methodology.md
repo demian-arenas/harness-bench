@@ -16,7 +16,7 @@ Study A ($N=10$, 1,011 cells, independent campaign, never pooled with Study B) i
   - `droid-factory-config - droid`: mean `-2.94 pp`, unadjusted bootstrap 95% CI `[-7.4, +1.2]`, Student-$t$ 95% CI `[-7.6, +1.7]`, Bonferroni ($m=3$) 95% CI `[-8.7, +2.8] pp` (`p_holm = 0.53`).
   - `t3-droid - droid`: mean `-4.71 pp`, unadjusted bootstrap 95% CI `[-9.1, -0.6]`, Student-$t$ 95% CI `[-9.4, +0.02]`, Bonferroni ($m=3$) 95% CI `[-10.6, +1.2] pp` (`p_holm = 0.19`).
   - `t3-droid - droid-factory-config`: mean `-1.76 pp`, unadjusted bootstrap 95% CI `[-7.1, +3.2]`, Student-$t$ 95% CI `[-7.1, +3.6]`, Bonferroni ($m=3$) 95% CI `[-8.4, +4.8] pp` (`p_holm = 0.60`).
-- **Cost & latency:** Per-attempt cost increases (`+10.9%` for `droid-factory-config`, `+29.4%` for `t3-droid`, both `p_holm <= 0.02`) and median/mean wall-clock increases (`+0.5 min/attempt`, `p_holm <= 0.02`) are robust across tasks despite higher cache-read ratios, driven by more turns and 15%–45% more total input tokens.
+- **Cost & latency:** Per-attempt cost increases (`+10.9%` for `droid-factory-config`, `+29.5%` for `t3-droid`, both `p_holm < 0.025`; exact `0.0228` and `<0.001`) and mean per-attempt wall-clock increases (`+0.48` and `+0.54 min/attempt`, both `p_holm < 0.025`; exact `0.002` and `0.0222`; median differences `+0.27` and `+0.76 min`) are robust across tasks despite higher cache-read ratios, driven by more turns and 15%–45% more total input tokens.
 
 ## Grader Stratification (Deterministic Verifier vs. LLM-Judged)
 

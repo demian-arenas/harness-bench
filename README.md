@@ -1,7 +1,7 @@
 # harness-bench
 
 [![CI](https://github.com/demian-arenas/harness-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/demian-arenas/harness-bench/actions/workflows/ci.yml)
-![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)
+![Python 3.12-3.13](https://img.shields.io/badge/python-3.12--3.13-3776ab?logo=python&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 An evaluation accounting, scheduling, and paired-statistics kernel for coding-agent benchmarks, paired with a sanitized **1,725-cell empirical study** across **34 public software-engineering tasks** on a fixed model (**GPT-6.1 Terra**, `reasoning effort: high`).
@@ -13,7 +13,7 @@ In an exploratory 3-repetition sweep ([Study B](studies/study_b_7harness_sweep/r
 Running an independent **10-repetition paired confirmation** ([Study A](studies/study_a_10rep_confirmation/report.md), 1,011 scored cells across 3 harnesses, 34 tasks; 20 with varying pass rates, 8 always-0%, 6 always-100%; 20 deterministic-verifier tasks and 14 LLM-judged SWE-Atlas tasks) reversed the point estimates and established:
 
 - **No statistically significant pass-rate gain:** None of the three pairs survives Holm-Bonferroni correction (`p_holm >= 0.19`; 80%-power paired MDE is ~7.7–8.8 pp). The paired intervals rule out gains larger than **~1.2 pp** for `t3-droid` and **~2.8 pp** for `droid-factory-config` (Bonferroni-adjusted 95% Student-$t$ CIs `[-10.6, +1.2]` and `[-8.7, +2.8] pp`, emitted in `summary.json`; the unadjusted 95% bootstrap CI for `t3-droid - droid` is `[-9.1, -0.6] pp`, which excludes `0` before family-wise adjustment, while Holm-Bonferroni across all three pairs yields `p_holm = 0.19`). The directional ordering (`droid >= droid-factory-config >= t3-droid`) holds identically when restricted to the **20 deterministic-verifier tasks** (`51.5%`, `50.0%`, `48.0%`). Study A focused on the three-way Droid wrapper stack to isolate custom prompt/orchestration overhead over stock `droid` (excluding cross-CLI Study B arms such as `omp-practical`, which cost `1.7×` more per attempt at `$0.230` vs. `$0.136` and showed `p_holm = 1.00` vs. `droid` in Study B).
-- **Clear cost and latency overhead:** Per-attempt cost rose **+10.9%** for `droid-factory-config` and **+29.4%** for `t3-droid` (`p_holm <= 0.02`), and wall-clock time rose **~0.5 min/attempt** (`p_holm <= 0.02`), even as aggregate prompt cache-read rates rose from `96.1%` to `96.7%`—because wrappers issued more turns and 15%–45% more total input tokens.
+- **Clear cost and latency overhead:** Per-attempt cost rose **+10.9%** for `droid-factory-config` and **+29.5%** for `t3-droid` (`p_holm < 0.025`; exact `0.0228` and `<0.001`), and mean per-attempt wall-clock time rose **+0.48 to +0.54 min/attempt** (`p_holm < 0.025`; exact `0.002` and `0.0222`; median differences `+0.27` and `+0.76` min), even as aggregate prompt cache-read rates rose from `96.1%` to `96.7%`—because wrappers issued more turns and 15%–45% more total input tokens.
 
 ## Provenance & Scope
 

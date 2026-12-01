@@ -77,6 +77,49 @@ def _campaign_root_lock(root: Path) -> Iterator[None]:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+@contextmanager
+def _campaign_source_read_lock(root: Path) -> Iterator[None]:
+    """Acquire a non-blocking shared flock on ``root/.lock`` to reject active writers.
+
+    Works on read-only (``0555``/``0444``) archived roots where ``.lock`` already
+    exists or cannot be created, while still conflicting with any active writer
+    holding ``LOCK_EX`` via :func:`_campaign_root_lock`.
+    """
+    lock_path = root / ".lock"
+    if lock_path.exists():
+        with lock_path.open("r", encoding="utf-8") as lock_file:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise CampaignLockError(
+                    f"Source campaign root {root} is currently locked by an active writer"
+                ) from exc
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        return
+
+    try:
+        lock_file = lock_path.open("a+", encoding="utf-8")
+    except PermissionError:
+        # Read-only archived directory with no lock file: no writer can acquire a lock here.
+        yield
+        return
+
+    with lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise CampaignLockError(
+                f"Source campaign root {root} is currently locked by an active writer"
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 @dataclass(frozen=True, slots=True)
 class AttemptRow:
     idx: int
@@ -623,47 +666,50 @@ def carry_campaign(
     source attempts (including infra_invalid and invalidated cells) into the
     destination ledger so reseals cannot reset or leak budget headroom.
     """
-    source_schedule = SealedSchedule.load(source_root / "frozen" / "seal.json")
-    dest_schedule.verify()
-    if source_schedule.schedule_sha256 != dest_schedule.schedule_sha256:
-        raise ScheduleMismatchError(
-            "Cannot carry across schedules with different schedule_sha256: "
-            f"{source_schedule.schedule_sha256} != {dest_schedule.schedule_sha256}"
+    if source_root.resolve() == dest_root.resolve():
+        raise ScheduleMismatchError(f"Cannot carry a campaign root into itself ({source_root})")
+
+    with _campaign_source_read_lock(source_root), _campaign_root_lock(dest_root):
+        source_schedule = SealedSchedule.load(source_root / "frozen" / "seal.json")
+        dest_schedule.verify()
+        if source_schedule.schedule_sha256 != dest_schedule.schedule_sha256:
+            raise ScheduleMismatchError(
+                "Cannot carry across schedules with different schedule_sha256: "
+                f"{source_schedule.schedule_sha256} != {dest_schedule.schedule_sha256}"
+            )
+        if source_schedule.seal_sha256 == dest_schedule.seal_sha256:
+            raise ScheduleMismatchError(
+                "Cannot carry into a root with identical seal_sha256 "
+                f"({dest_schedule.seal_sha256[:12]}...); bump code_version when resealing to avoid cell_id collisions"
+            )
+
+        src_attempts = AttemptStore.read_attempts_readonly(
+            source_root / "dispatch.sqlite", source_schedule
         )
-    if source_schedule.seal_sha256 == dest_schedule.seal_sha256:
-        raise ScheduleMismatchError(
-            "Cannot carry into a root with identical seal_sha256 "
-            f"({dest_schedule.seal_sha256[:12]}...); bump code_version when resealing to avoid cell_id collisions"
-        )
 
-    src_attempts = AttemptStore.read_attempts_readonly(
-        source_root / "dispatch.sqlite", source_schedule
-    )
+        cell_by_idx = {c.index: c for c in dest_schedule.cells}
+        attempts_by_idx: dict[int, list[AttemptRow]] = {}
+        for row in src_attempts:
+            attempts_by_idx.setdefault(row.idx, []).append(row)
 
-    cell_by_idx = {c.index: c for c in dest_schedule.cells}
-    attempts_by_idx: dict[int, list[AttemptRow]] = {}
-    for row in src_attempts:
-        attempts_by_idx.setdefault(row.idx, []).append(row)
+        winners: list[AttemptRow] = []
+        requeued_invalidated = 0
+        requeued_unscored = 0
 
-    winners: list[AttemptRow] = []
-    requeued_invalidated = 0
-    requeued_unscored = 0
+        for cell in dest_schedule.cells:
+            rows = attempts_by_idx.get(cell.index, [])
+            scored_rows = [r for r in rows if r.status == "scored"]
+            if not scored_rows:
+                requeued_unscored += 1
+                continue
+            winner = scored_rows[-1]
+            if invalidate_predicate is not None and invalidate_predicate(
+                cell_by_idx[cell.index], winner
+            ):
+                requeued_invalidated += 1
+                continue
+            winners.append(winner)
 
-    for cell in dest_schedule.cells:
-        rows = attempts_by_idx.get(cell.index, [])
-        scored_rows = [r for r in rows if r.status == "scored"]
-        if not scored_rows:
-            requeued_unscored += 1
-            continue
-        winner = scored_rows[-1]
-        if invalidate_predicate is not None and invalidate_predicate(
-            cell_by_idx[cell.index], winner
-        ):
-            requeued_invalidated += 1
-            continue
-        winners.append(winner)
-
-    with _campaign_root_lock(dest_root):
         dst_store, dst_ledger = init_campaign_root(dest_root, schedule=dest_schedule, policy=policy)
 
         # Fail-closed ordering: carry ALL ledger spend FIRST. If budget or policy checks
