@@ -28,7 +28,7 @@ The 1,725-cell datasets under `studies/` were collected on **GPT-6.1 Terra** (`e
 
 ### How This Repository Was Built
 
-This public repository was extracted as a clean-room reimplementation of the accounting, carry-over, and paired-statistics components from the earlier private evaluation program so the methodology and 1,725-cell dataset could be shared without private infrastructure details or transcripts (the initial public release was organized into subsystem commits during export). Implementation was agent-assisted under direct human architectural specification, code review, adversarial audit, and deterministic test/artifact verification.
+This public repository was extracted as a clean-room reimplementation of the accounting, carry-over, and paired-statistics components from the earlier private evaluation program so the methodology and 1,725-cell dataset could be shared without private infrastructure details or transcripts (the initial public export was committed as a single clean-room snapshot). Implementation was agent-assisted under direct human architectural specification, code review, adversarial audit, and deterministic test/artifact verification.
 
 ## Verify Offline in Under a Minute ($0, 0 API Keys)
 
