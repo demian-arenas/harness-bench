@@ -717,42 +717,46 @@ def carry_campaign(
         # scored cells so subsequent runs can never leak budget headroom.
         copied_ledger_rows = dst_ledger.carry_spend_from_path(source_root / "budget.sqlite")
 
-        # Atomically insert carried scored attempts in a single SQLite transaction.
+        # Insert carried scored attempts in one dispatch.sqlite transaction. Ledger and
+        # dispatch live in separate SQLite files, so the pair is fail-safe ordered
+        # (ledger first) and idempotent on retry rather than one atomic transaction.
         dst_store.insert_carried_attempts_batch(winners, source_label=source_root.name)
         carried_scored = len(winners)
         dst_store.checkpoint()
         dst_ledger.checkpoint()
 
-    report = CarryReport(
-        source_root=source_root.name,
-        dest_root=dest_root.name,
-        schedule_sha256=dest_schedule.schedule_sha256,
-        source_seal_sha256=source_schedule.seal_sha256,
-        dest_seal_sha256=dest_schedule.seal_sha256,
-        carried_scored=carried_scored,
-        requeued_invalidated=requeued_invalidated,
-        requeued_unscored=requeued_unscored,
-        copied_ledger_rows=copied_ledger_rows,
-    )
-    (dest_root / "carried.json").write_text(
-        json.dumps(
-            {
-                "source_root": report.source_root,
-                "dest_root": report.dest_root,
-                "schedule_sha256": report.schedule_sha256,
-                "source_seal_sha256": report.source_seal_sha256,
-                "dest_seal_sha256": report.dest_seal_sha256,
-                "carried_scored": report.carried_scored,
-                "requeued_invalidated": report.requeued_invalidated,
-                "requeued_unscored": report.requeued_unscored,
-                "copied_ledger_rows": report.copied_ledger_rows,
-            },
-            sort_keys=True,
-            indent=2,
+        report = CarryReport(
+            source_root=source_root.name,
+            dest_root=dest_root.name,
+            schedule_sha256=dest_schedule.schedule_sha256,
+            source_seal_sha256=source_schedule.seal_sha256,
+            dest_seal_sha256=dest_schedule.seal_sha256,
+            carried_scored=carried_scored,
+            requeued_invalidated=requeued_invalidated,
+            requeued_unscored=requeued_unscored,
+            copied_ledger_rows=copied_ledger_rows,
         )
-        + "\n",
-        encoding="utf-8",
-    )
+        # Write the marker while still holding the destination flock so no concurrent
+        # writer can observe or mutate the root between carry commit and marker write.
+        (dest_root / "carried.json").write_text(
+            json.dumps(
+                {
+                    "source_root": report.source_root,
+                    "dest_root": report.dest_root,
+                    "schedule_sha256": report.schedule_sha256,
+                    "source_seal_sha256": report.source_seal_sha256,
+                    "dest_seal_sha256": report.dest_seal_sha256,
+                    "carried_scored": report.carried_scored,
+                    "requeued_invalidated": report.requeued_invalidated,
+                    "requeued_unscored": report.requeued_unscored,
+                    "copied_ledger_rows": report.copied_ledger_rows,
+                },
+                sort_keys=True,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     return report
 
 
@@ -778,9 +782,11 @@ def collect_failure_inclusive_records(
     final_scored_cell_ids = {r.cell_id for r in final_attempts if r.status == "scored"}
 
     seen_cell_ids: set[str] = set()
-    records: list[CellAttemptRecord] = []
+    # Pair each record with its root's chronological position so roots that share a
+    # basename (e.g. two ``campaign`` dirs under different parents) never collide.
+    keyed: list[tuple[int, CellAttemptRecord]] = []
 
-    for root in roots:
+    for root_pos, root in enumerate(roots):
         schedule = SealedSchedule.load(root / "frozen" / "seal.json")
         if schedule.schedule_sha256 != final_schedule.schedule_sha256:
             raise ScheduleMismatchError(
@@ -805,36 +811,36 @@ def collect_failure_inclusive_records(
                 if row.status == "started" and row.reason == "in_progress"
                 else row.reason
             )
-            records.append(
-                CellAttemptRecord(
-                    study_id=study_id,
-                    root=root.name,
-                    cell_id=row.cell_id,
-                    schedule_index=cell.index,
-                    task_id=cell.task_id,
-                    harness=cell.harness,
-                    repetition=cell.repetition,
-                    attempt=row.attempt,
-                    status=exported_status,
-                    is_final_scored=row.cell_id in final_scored_cell_ids,
-                    reward=row.reward,
-                    duration_sec=row.duration_sec,
-                    requests_settled=totals["requests_settled"],
-                    requests_fenced=totals["requests_fenced"],
-                    reconciled_match=totals["reconciled_match"],
-                    reconciled_mismatch=totals["reconciled_mismatch"],
-                    input_uncached_tokens=totals["input_uncached_tokens"],
-                    cache_read_tokens=totals["cache_read_tokens"],
-                    cache_write_tokens=totals["cache_write_tokens"],
-                    output_tokens=totals["output_tokens"],
-                    settled_cost_micro=totals["settled_cost_micro"],
-                    fenced_reserved_micro=totals["fenced_reserved_micro"],
-                    reason=exported_reason,
+            keyed.append(
+                (
+                    root_pos,
+                    CellAttemptRecord(
+                        study_id=study_id,
+                        root=root.name,
+                        cell_id=row.cell_id,
+                        schedule_index=cell.index,
+                        task_id=cell.task_id,
+                        harness=cell.harness,
+                        repetition=cell.repetition,
+                        attempt=row.attempt,
+                        status=exported_status,
+                        is_final_scored=row.cell_id in final_scored_cell_ids,
+                        reward=row.reward,
+                        duration_sec=row.duration_sec,
+                        requests_settled=totals["requests_settled"],
+                        requests_fenced=totals["requests_fenced"],
+                        reconciled_match=totals["reconciled_match"],
+                        reconciled_mismatch=totals["reconciled_mismatch"],
+                        input_uncached_tokens=totals["input_uncached_tokens"],
+                        cache_read_tokens=totals["cache_read_tokens"],
+                        cache_write_tokens=totals["cache_write_tokens"],
+                        output_tokens=totals["output_tokens"],
+                        settled_cost_micro=totals["settled_cost_micro"],
+                        fenced_reserved_micro=totals["fenced_reserved_micro"],
+                        reason=exported_reason,
+                    ),
                 )
             )
 
-    root_order = {r.name: i for i, r in enumerate(roots)}
-    records.sort(
-        key=lambda r: (r.schedule_index, root_order.get(r.root, len(roots)), r.attempt, r.cell_id)
-    )
-    return records
+    keyed.sort(key=lambda kr: (kr[1].schedule_index, kr[0], kr[1].attempt, kr[1].cell_id))
+    return [record for _, record in keyed]

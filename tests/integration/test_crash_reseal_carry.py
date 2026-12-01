@@ -529,3 +529,44 @@ def test_carry_succeeds_from_readonly_0555_archived_source(tmp_path: Path) -> No
     finally:
         for p in all_paths:
             os.chmod(p, 0o644 if p.is_file() else 0o755)
+
+
+def test_collect_orders_same_basename_roots_by_chronological_position(tmp_path: Path) -> None:
+    """Roots sharing a basename under different parents must keep their given order."""
+    policy = BudgetPolicy(limit_micro=20_000_000, budget_guard_micro=2_000_000, request_limit=50)
+    sched_v1 = build_sealed_schedule(
+        tasks=["t1"], harnesses=["h1"], repetitions=2, seed=7, code_version="v1"
+    )
+    sched_v4 = build_sealed_schedule(
+        tasks=["t1"], harnesses=["h1"], repetitions=2, seed=7, code_version="v4"
+    )
+    # Precondition: the later root's cell_ids sort lexicographically first, so a
+    # basename-keyed root order (which collapses both roots) would misorder records.
+    assert sched_v4.seal_sha256[:8] < sched_v1.seal_sha256[:8]
+
+    first = tmp_path / "archive-2026-11" / "campaign"
+    second = tmp_path / "archive-2026-12" / "campaign"
+    res1 = run_campaign(
+        first,
+        schedule=sched_v1,
+        policy=policy,
+        runner=DeterministicFixtureRunner(reject_repetition_gt=1),
+        infra_streak_limit=10,
+        max_attempts=1,
+    )
+    assert res1.infra_invalid_count == 1
+    carry_campaign(source_root=first, dest_root=second, dest_schedule=sched_v4, policy=policy)
+    res2 = run_campaign(
+        second, schedule=sched_v4, policy=policy, runner=DeterministicFixtureRunner()
+    )
+    assert res2.stop_reason == "completed"
+
+    records = collect_failure_inclusive_records(
+        study_id="same-basename", roots=[first, second], policy=policy
+    )
+    assert {r.root for r in records} == {"campaign"}
+    invalid_idx = next(r.schedule_index for r in records if r.status == "infra_invalid")
+    same_cell = [r for r in records if r.schedule_index == invalid_idx]
+    assert [r.status for r in same_cell] == ["infra_invalid", "scored"]
+    assert same_cell[0].cell_id.startswith(sched_v1.seal_sha256[:8])
+    assert same_cell[1].cell_id.startswith(sched_v4.seal_sha256[:8])

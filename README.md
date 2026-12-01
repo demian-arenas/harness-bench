@@ -4,16 +4,18 @@
 ![Python 3.12-3.13](https://img.shields.io/badge/python-3.12--3.13-3776ab?logo=python&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-An evaluation accounting, scheduling, and paired-statistics kernel for coding-agent benchmarks, paired with a sanitized **1,725-cell empirical study** across **34 public software-engineering tasks** on a fixed model (**GPT-6.1 Terra**, `reasoning effort: high`).
+This repository combines two things: **(a)** a clean-room, reusable **evaluation accounting, scheduling, and paired-statistics kernel** for coding-agent benchmarks (with an offline fixture runner and a single-turn OpenAI-compatible HTTP runner), and **(b)** a reproducible **re-analysis of 1,725 sanitized coding-agent cells** exported from an earlier private container stack across **34 public software-engineering tasks** on a fixed model (**GPT-6.1 Terra**, `reasoning effort: high`).
 
 ## Key Finding — Small-N Point Estimates vs. 10-Repetition Confirmation
 
 In an exploratory 3-repetition sweep ([Study B](studies/study_b_7harness_sweep/report.md), 714 scored cells across 7 harnesses), point estimates put custom harness wrappers **+3 to +5 percentage points** ahead of stock tooling (`droid-factory-config` 47.1%, `t3-droid` 45.1% vs. stock `droid` 42.2%)—even though Holm-adjusted tests already showed `p_holm = 1.00` with ±10 pp confidence intervals.
 
-Running an independent **10-repetition paired confirmation** ([Study A](studies/study_a_10rep_confirmation/report.md), 1,011 scored cells across 3 harnesses, 34 tasks; 20 with varying pass rates, 8 always-0%, 6 always-100%; 20 deterministic-verifier tasks and 14 LLM-judged SWE-Atlas tasks) reversed the point estimates and established:
+Running an independent **10-repetition paired confirmation** ([Study A](studies/study_a_10rep_confirmation/report.md), 1,011 scored cells, 3 Droid-wrapper harnesses, 34 tasks) reversed those point estimates:
 
-- **No statistically significant pass-rate gain:** None of the three pairs survives Holm-Bonferroni correction (`p_holm >= 0.19`; 80%-power paired MDE is ~7.7–8.8 pp). The paired intervals rule out gains larger than **~1.2 pp** for `t3-droid` and **~2.8 pp** for `droid-factory-config` (Bonferroni-adjusted 95% Student-$t$ CIs `[-10.6, +1.2]` and `[-8.7, +2.8] pp`, emitted in `summary.json`; the unadjusted 95% bootstrap CI for `t3-droid - droid` is `[-9.1, -0.6] pp`, which excludes `0` before family-wise adjustment, while Holm-Bonferroni across all three pairs yields `p_holm = 0.19`). The directional ordering (`droid >= droid-factory-config >= t3-droid`) holds identically when restricted to the **20 deterministic-verifier tasks** (`51.5%`, `50.0%`, `48.0%`). Study A focused on the three-way Droid wrapper stack to isolate custom prompt/orchestration overhead over stock `droid` (excluding cross-CLI Study B arms such as `omp-practical`, which cost `1.7×` more per attempt at `$0.230` vs. `$0.136` and showed `p_holm = 1.00` vs. `droid` in Study B).
-- **Clear cost and latency overhead:** Per-attempt cost rose **+10.9%** for `droid-factory-config` and **+29.5%** for `t3-droid` (`p_holm < 0.025`; exact `0.0228` and `<0.001`), and mean per-attempt wall-clock time rose **+0.48 to +0.54 min/attempt** (`p_holm < 0.025`; exact `0.002` and `0.0222`; median differences `+0.27` and `+0.76` min), even as aggregate prompt cache-read rates rose from `96.1%` to `96.7%`—because wrappers issued more turns and 15%–45% more total input tokens.
+- **No significant pass-rate gain.** No pair survives Holm-Bonferroni correction (`p_holm >= 0.19`; 80%-power MDE ~7.7–8.8 pp). Bonferroni-adjusted 95% CIs rule out gains larger than **~1.2 pp** for `t3-droid` and **~2.8 pp** for `droid-factory-config`. The ordering `droid >= droid-factory-config >= t3-droid` holds on the **20 deterministic-verifier tasks** alone (`51.5%` / `50.0%` / `48.0%`), so it is not driven by LLM-judge noise alone.
+- **Clear cost and latency overhead.** Per-attempt cost rose **+10.9%** (`droid-factory-config`) and **+29.5%** (`t3-droid`), both `p_holm < 0.025`. Mean wall-clock rose **+0.48 / +0.54 min/attempt** (`p_holm < 0.025`; median `+0.27` / `+0.76` min), because wrappers issued more turns and 15%–45% more input tokens.
+
+Per-pair CIs, exact p-values, cache-rate effects, and arm-selection rationale are in [`docs/methodology.md`](docs/methodology.md) and [`studies/README.md`](studies/README.md).
 
 ## Provenance & Scope
 
@@ -22,7 +24,7 @@ The 1,725-cell datasets under `studies/` were collected on **GPT-6.1 Terra** (`e
 `harness-bench` is a clean-room open-source kernel implementing the evaluation control-plane invariants and analysis pipeline:
 
 1. **Transactional SQLite budget ledger ([ADR-001](docs/decisions/ADR-001-fail-closed-budget-ledger.md)):** `BEGIN IMMEDIATE` pre-request reservation, 64-digit `Decimal` ceiling micro-USD settlement, fencing on truncated/malformed HTTP responses and transport errors, internal rate-card integrity replay, and read-only global spend carry (including crash-fencing orphaned reservations) across reseals.
-2. **Deterministic task-blocked scheduling & `carry` ([ADR-002](docs/decisions/ADR-002-carry-over-and-resealing.md)):** SHA-256 sealed schedules (`schedule_sha256` independent of `code_version`), single-writer root locking (`root/.lock`), bounded concurrent workers (`ThreadPoolExecutor`), retry & `infra_streak` guards, and ledger-first atomic mid-campaign carry rejecting identical `seal_sha256` reuse.
+2. **Deterministic task-blocked scheduling & `carry` ([ADR-002](docs/decisions/ADR-002-carry-over-and-resealing.md)):** SHA-256 sealed schedules (`schedule_sha256` independent of `code_version`), single-writer root locking (`root/.lock`), bounded concurrent workers (`ThreadPoolExecutor`), retry & `infra_streak` guards, and fail-safe ordered, idempotent mid-campaign carry (ledger spend first, then scored attempts, across two SQLite databases) rejecting identical `seal_sha256` reuse.
 3. **Paired statistical inference ([ADR-003](docs/decisions/ADR-003-paired-statistics-and-failure-inclusive-metrics.md)):** Task-level pairing (`N=34`), exact/Monte Carlo sign-flip permutation, Holm-Bonferroni correction, task-level bootstrap 95% CIs, Student-$t$ / Bonferroni CIs, grader stratification (`verifier` vs. `llm-judged`), and Student-$t$ MDE cross-checked against `scipy.stats`.
 4. **Pluggable `CellRunner` seam & full CLI:** Ships with both a deterministic offline fixture simulator (`fixtures/`) and a single-turn stdlib OpenAI-compatible HTTP adapter (`runners/openai_http.py` with `.env` support), exposed via `harness-bench schedule | run | carry | collect | analyze | verify-studies | report | demo`.
 
@@ -32,10 +34,12 @@ This public repository was extracted as a clean-room reimplementation of the acc
 
 ## Verify Offline in Under a Minute ($0, 0 API Keys)
 
+`uv sync --frozen` downloads the locked dependencies once. After that, `make check` and `make demo` run fully offline with zero API calls and `$0` spend.
+
 ```bash
-uv sync --frozen
-make check  # lint, strict mypy, AST boundaries, hygiene, pytest + scipy, drift
-make demo   # offline crash -> fix -> reseal -> carry + 1,725-cell HTML/SVG report
+uv sync --frozen  # one-time dependency install (network)
+make check        # offline: lint, strict mypy, AST boundaries, hygiene, pytest + scipy, drift
+make demo         # offline: crash -> fix -> reseal -> carry + 1,725-cell HTML/SVG report
 ```
 
 ## Architecture
@@ -65,6 +69,8 @@ flowchart LR
 ## Empirical Results (Generated from `studies/*/cells.csv`, CI Drift-Checked)
 
 All costs use explicit API-equivalent rates loaded from [`studies/pricing_table.toml`](studies/pricing_table.toml) and count **every physical attempt** (passing, failing, `infra_invalid`, and superseded reruns). Aggregate `Cache` is token-weighted; paired `Cache read (pp)` averages per-attempt ratios within each task so small and large tasks carry equal weight in paired inference.
+
+**Operational caveats.** Budget fencing is deliberately conservative: each unreceipted request stays fenced at a worst-case `$3.585` reservation, which left `$118.31` fenced in Study A (stopping it on `budget_guard` with 9 cells unrun) and `$326.24` in Study B. This is a known fail-closed trade-off; a production system would use dynamic reservations. Study B also contains `101` superseded reruns across `87/714` cells (`12.2%`, `11` verdict flips) caused by a mid-sweep judge migration and host OOMs; see [`studies/README.md`](studies/README.md).
 
 ### Study A — 10-Repetition Paired Confirmation (1,011 Scored Cells, 1,014 Attempts)
 
