@@ -24,6 +24,24 @@ FRIENDLY_STUDY_TITLES: dict[str, str] = {
     "offline-fixture-demo": "Offline Fixture Demo",
 }
 
+_ADAPTIVE_SVG_STYLE = (
+    "<style>"
+    "@media (prefers-color-scheme: light) {"
+    'rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }'
+    'text[fill="#f8fafc"] { fill: #0f172a; }'
+    'text[fill="#e2e8f0"] { fill: #1e293b; }'
+    'text[fill="#cbd5e1"] { fill: #334155; }'
+    'text[fill="#94a3b8"] { fill: #475569; }'
+    'text[fill="#93c5fd"] { fill: #1d4ed8; }'
+    'text[fill="#fdba74"] { fill: #c2410c; }'
+    'line[stroke="#1e293b"] { stroke: #e2e8f0; }'
+    'line[stroke="#334155"] { stroke: #cbd5e1; }'
+    'line[stroke="#64748b"] { stroke: #94a3b8; }'
+    'circle[fill="#f8fafc"] { fill: #ffffff; }'
+    "}"
+    "</style>"
+)
+
 
 def _esc(text: str) -> str:
     return html.escape(text, quote=True)
@@ -108,6 +126,7 @@ def render_frontier_scatter_svg(study_b: StudySummary) -> str:
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Pass rate versus USD per pass exploratory scatter">',
+        _ADAPTIVE_SVG_STYLE,
         '<rect width="100%" height="100%" fill="#0f172a" rx="10"/>',
         f'<text x="{ml}" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">{_esc(f"{friendly}: Pass Rate vs. Failure-Inclusive USD/Pass (Log Scale)")}</text>',
         f'<text x="{ml}" y="47" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">{_esc(subtitle)}</text>',
@@ -280,6 +299,7 @@ def render_n3_vs_n10_ci_svg(study_a: StudySummary, study_b: StudySummary | None 
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Paired difference 95 percent bootstrap confidence intervals">',
+        _ADAPTIVE_SVG_STYLE,
         '<rect width="100%" height="100%" fill="#0f172a" rx="10"/>',
         f'<text x="28" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">{_esc(title)}</text>',
         f'<text x="28" y="{panel1_y}" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">{_esc(pass_subtitle)}</text>',
@@ -387,6 +407,7 @@ def render_cost_decomposition_svg(summary: StudySummary, *, title: str) -> str:
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Failure-inclusive cost decomposition">',
+        _ADAPTIVE_SVG_STYLE,
         '<rect width="100%" height="100%" fill="#0f172a" rx="10"/>',
         f'<text x="24" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">{_esc(title)}</text>',
         '<rect x="24" y="42" width="12" height="10" fill="#10b981" rx="2"/><text x="42" y="51" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Passing attempts settled USD</text>',

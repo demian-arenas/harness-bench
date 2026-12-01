@@ -38,7 +38,7 @@ def test_monte_carlo_sign_flip_matches_scipy_within_mc_tolerance() -> None:
     diffs = a - b
 
     custom_p, is_exact = paired_sign_flip_permutation(
-        diffs, n_resamples=30_000, seed=20261115, exact_threshold=16
+        diffs.tolist(), n_resamples=30_000, seed=20261115, exact_threshold=16
     )
     assert is_exact is False
 
@@ -57,7 +57,7 @@ def test_bootstrap_ci_matches_scipy_percentile_bootstrap() -> None:
     rng = np.random.default_rng(7)
     diffs = rng.normal(loc=0.04, scale=0.03, size=34)
 
-    lo, hi = bootstrap_mean_ci(diffs, confidence=0.95, n_resamples=20_000, seed=2026)
+    lo, hi = bootstrap_mean_ci(diffs.tolist(), confidence=0.95, n_resamples=20_000, seed=2026)
     scipy_res = scipy_stats.bootstrap(
         (diffs,),
         statistic=np.mean,

@@ -8,7 +8,7 @@ lint:
 	uv run ruff format --check .
 
 typecheck:
-	uv run mypy src
+	uv run mypy src tests tools
 
 boundaries:
 	uv run python tools/check_boundaries.py
