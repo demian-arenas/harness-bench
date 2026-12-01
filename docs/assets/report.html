@@ -16,6 +16,12 @@
     .card .v { font-size: 20px; font-weight: 700; margin-top: 4px; font-family: ui-monospace, monospace; }
     .card .sub { color: #94a3b8; font-size: 12px; margin-top: 3px; font-family: ui-monospace, monospace; }
     svg { max-width: 100%; height: auto; display: block; margin: 12px 0 20px; }
+    @media (prefers-color-scheme: light) {
+      body { background: #f8fafc; color: #0f172a; }
+      h2 { color: #1d4ed8; }
+      .meta, .card .k, .card .sub { color: #475569; }
+      .card { background: #ffffff; border-color: #cbd5e1; }
+    }
   </style>
 </head>
 <body>
@@ -29,7 +35,7 @@
       <div class="card"><div class="k">Combined Settled Spend</div><div class="v">$336.91</div><div class="sub">$444.54 fenced exposure</div></div>
     </div>
     <section><h2>Paired Per-Task Confidence Intervals</h2><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 418" width="780" height="418" role="img" aria-label="Paired difference 95 percent bootstrap confidence intervals">
-<style>@media (prefers-color-scheme: light) {rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }text[fill="#f8fafc"] { fill: #0f172a; }text[fill="#e2e8f0"] { fill: #1e293b; }text[fill="#cbd5e1"] { fill: #334155; }text[fill="#94a3b8"] { fill: #475569; }text[fill="#93c5fd"] { fill: #1d4ed8; }text[fill="#fdba74"] { fill: #c2410c; }line[stroke="#1e293b"] { stroke: #e2e8f0; }line[stroke="#334155"] { stroke: #cbd5e1; }line[stroke="#64748b"] { stroke: #94a3b8; }circle[fill="#f8fafc"] { fill: #ffffff; }}</style>
+<style>@media (prefers-color-scheme: light) {rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }text[fill="#f8fafc"] { fill: #0f172a; }text[fill="#e2e8f0"] { fill: #1e293b; }text[fill="#cbd5e1"] { fill: #334155; }text[fill="#94a3b8"] { fill: #475569; }text[fill="#93c5fd"] { fill: #1d4ed8; }text[fill="#fdba74"] { fill: #c2410c; }text[fill="#fbbf24"] { fill: #b45309; }text[fill="#fde68a"] { fill: #92400e; }line[stroke="#1e293b"] { stroke: #e2e8f0; }line[stroke="#334155"] { stroke: #cbd5e1; }line[stroke="#64748b"] { stroke: #94a3b8; }circle[fill="#f8fafc"] { fill: #ffffff; }}</style>
 <rect width="100%" height="100%" fill="#0f172a" rx="10"/>
 <text x="28" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">Study A (N=10, 1,011 cells): Paired Per-Task 95% Bootstrap CIs (Unadjusted); Holm p-Values</text>
 <text x="28" y="60" fill="#93c5fd" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11.5" font-weight="600">Pass Rate Difference (pp — no Holm-significant diff, min p_holm=0.19; 1 unadjusted 95% CI excludes 0)</text>
@@ -71,7 +77,7 @@
 </svg>
 </section>
     <section><h2>Exploratory Cost vs. Pass Rate</h2><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" role="img" aria-label="Pass rate versus USD per pass exploratory scatter">
-<style>@media (prefers-color-scheme: light) {rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }text[fill="#f8fafc"] { fill: #0f172a; }text[fill="#e2e8f0"] { fill: #1e293b; }text[fill="#cbd5e1"] { fill: #334155; }text[fill="#94a3b8"] { fill: #475569; }text[fill="#93c5fd"] { fill: #1d4ed8; }text[fill="#fdba74"] { fill: #c2410c; }line[stroke="#1e293b"] { stroke: #e2e8f0; }line[stroke="#334155"] { stroke: #cbd5e1; }line[stroke="#64748b"] { stroke: #94a3b8; }circle[fill="#f8fafc"] { fill: #ffffff; }}</style>
+<style>@media (prefers-color-scheme: light) {rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }text[fill="#f8fafc"] { fill: #0f172a; }text[fill="#e2e8f0"] { fill: #1e293b; }text[fill="#cbd5e1"] { fill: #334155; }text[fill="#94a3b8"] { fill: #475569; }text[fill="#93c5fd"] { fill: #1d4ed8; }text[fill="#fdba74"] { fill: #c2410c; }text[fill="#fbbf24"] { fill: #b45309; }text[fill="#fde68a"] { fill: #92400e; }line[stroke="#1e293b"] { stroke: #e2e8f0; }line[stroke="#334155"] { stroke: #cbd5e1; }line[stroke="#64748b"] { stroke: #94a3b8; }circle[fill="#f8fafc"] { fill: #ffffff; }}</style>
 <rect width="100%" height="100%" fill="#0f172a" rx="10"/>
 <text x="68" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">Study B (N=3, 714 cells): Pass Rate vs. Failure-Inclusive USD/Pass (Log Scale)</text>
 <text x="68" y="47" fill="#94a3b8" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Point estimates across 7 harnesses — no Holm-significant pass-rate diff (min p_holm=0.15); 6.7x $/pass spread.</text>
@@ -129,7 +135,7 @@
 </svg>
 </section>
     <section><h2>Failure-Inclusive Spend Decomposition</h2><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 242" width="760" height="242" role="img" aria-label="Failure-inclusive cost decomposition">
-<style>@media (prefers-color-scheme: light) {rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }text[fill="#f8fafc"] { fill: #0f172a; }text[fill="#e2e8f0"] { fill: #1e293b; }text[fill="#cbd5e1"] { fill: #334155; }text[fill="#94a3b8"] { fill: #475569; }text[fill="#93c5fd"] { fill: #1d4ed8; }text[fill="#fdba74"] { fill: #c2410c; }line[stroke="#1e293b"] { stroke: #e2e8f0; }line[stroke="#334155"] { stroke: #cbd5e1; }line[stroke="#64748b"] { stroke: #94a3b8; }circle[fill="#f8fafc"] { fill: #ffffff; }}</style>
+<style>@media (prefers-color-scheme: light) {rect[fill="#0f172a"] { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1; }text[fill="#f8fafc"] { fill: #0f172a; }text[fill="#e2e8f0"] { fill: #1e293b; }text[fill="#cbd5e1"] { fill: #334155; }text[fill="#94a3b8"] { fill: #475569; }text[fill="#93c5fd"] { fill: #1d4ed8; }text[fill="#fdba74"] { fill: #c2410c; }text[fill="#fbbf24"] { fill: #b45309; }text[fill="#fde68a"] { fill: #92400e; }line[stroke="#1e293b"] { stroke: #e2e8f0; }line[stroke="#334155"] { stroke: #cbd5e1; }line[stroke="#64748b"] { stroke: #94a3b8; }circle[fill="#f8fafc"] { fill: #ffffff; }}</style>
 <rect width="100%" height="100%" fill="#0f172a" rx="10"/>
 <text x="24" y="30" fill="#f8fafc" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15.5" font-weight="700">Study A (N=10, 1,011 cells): Failure-Inclusive Settled Spend Decomposition</text>
 <rect x="24" y="42" width="12" height="10" fill="#10b981" rx="2"/><text x="42" y="51" fill="#cbd5e1" font-family="ui-sans-serif,system-ui,sans-serif" font-size="11">Passing attempts settled USD</text>

@@ -34,6 +34,8 @@ _ADAPTIVE_SVG_STYLE = (
     'text[fill="#94a3b8"] { fill: #475569; }'
     'text[fill="#93c5fd"] { fill: #1d4ed8; }'
     'text[fill="#fdba74"] { fill: #c2410c; }'
+    'text[fill="#fbbf24"] { fill: #b45309; }'
+    'text[fill="#fde68a"] { fill: #92400e; }'
     'line[stroke="#1e293b"] { stroke: #e2e8f0; }'
     'line[stroke="#334155"] { stroke: #cbd5e1; }'
     'line[stroke="#64748b"] { stroke: #94a3b8; }'
@@ -512,6 +514,12 @@ def render_html_report(
     .card .v {{ font-size: 20px; font-weight: 700; margin-top: 4px; font-family: ui-monospace, monospace; }}
     .card .sub {{ color: #94a3b8; font-size: 12px; margin-top: 3px; font-family: ui-monospace, monospace; }}
     svg {{ max-width: 100%; height: auto; display: block; margin: 12px 0 20px; }}
+    @media (prefers-color-scheme: light) {{
+      body {{ background: #f8fafc; color: #0f172a; }}
+      h2 {{ color: #1d4ed8; }}
+      .meta, .card .k, .card .sub {{ color: #475569; }}
+      .card {{ background: #ffffff; border-color: #cbd5e1; }}
+    }}
   </style>
 </head>
 <body>
